@@ -1,11 +1,11 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' https://api.github.com wss://*.trycloudflare.com; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' https://api.github.com wss://*.trycloudflare.com; img-src 'self' data: blob:; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="robots" content="noindex,nofollow">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <meta name="theme-color" content="#fafbf9"><meta name="referrer" content="no-referrer"><title>Pocket Codex</title>
-<link rel="icon" href="data:,"><link rel="stylesheet" href="style.css"><script defer src="app.js"></script>
+<link rel="manifest" href="./manifest.webmanifest"><link rel="icon" href="data:,"><link rel="stylesheet" href="style.css"><script defer src="app.js"></script>
 </head>
 <body>
 <main id="shell">
@@ -21,15 +21,28 @@
 <button id="retry" class="solid" hidden>重新连接</button></section>
 <section id="home" hidden>
 <div class="row"><h1>最近对话</h1><button class="solid" id="new"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>新对话</button></div>
-<p id="saveTip" hidden>已配对。30 天内用同一浏览器打开此固定网址即可重连。</p><div id="list"></div></section>
+<button id="pushToggle" hidden>开启任务通知</button><p id="saveTip" hidden>已配对。30 天内用同一浏览器打开此固定网址即可重连。</p><div id="list"></div></section>
 <section id="chat" hidden>
 <div id="log" role="log" aria-label="消息"></div>
 <div id="bottom">
 <div id="permission" hidden><b></b><pre></pre><div class="row"><button id="deny">拒绝</button><button id="allow" class="solid">允许这次</button></div></div>
 <div id="hint" hidden></div>
-<form id="compose"><textarea id="input" rows="1" aria-label="发送给 Codex" placeholder="给 Codex 发消息…" maxlength="12000"></textarea>
+<div id="tools" hidden>
+<button type="button" id="chooseModel">跟随对话</button>
+<button type="button" id="outputs" hidden>文件</button>
+<button type="button" id="draftToggle">同步草稿</button>
+<button type="button" id="stopPC" hidden>停止电脑任务</button>
+</div>
+<div id="attachments" hidden></div><div id="progress" role="status" hidden></div>
+<div id="conflict" hidden>电脑草稿有更新。<button id="keepLocal">保留手机</button><button id="useRemote">使用电脑</button></div>
+<input id="picker" type="file" multiple hidden>
+<form id="compose"><button type="button" id="pick" aria-label="添加图片或文件" hidden><svg viewBox="0 0 24 24"><path d="M19 12.5 10.5 21a6 6 0 0 1-8-9L13 2.8a4 4 0 0 1 5.7 5.6l-9.1 9.1a2 2 0 0 1-2.8-2.8l8.6-8.6"/></svg></button><textarea id="input" rows="1" aria-label="发送给 Codex" placeholder="给 Codex 发消息…" maxlength="12000"></textarea>
 <button type="submit" aria-label="发送" id="send" disabled><svg viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button>
 <button type="button" aria-label="停止任务" id="stop" hidden><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></svg></button>
 </form></div></section>
+<dialog id="sheet">
+<div class="row"><b id="sheetTitle"></b><button id="dismiss" aria-label="关闭">×</button></div>
+<div id="sheetBody"></div>
+</dialog>
 <div id="toast" role="alert" hidden></div>
 </main></body></html>

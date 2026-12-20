@@ -52,18 +52,198 @@ $('chat').prepend(original)
 original.onclick=()=>{
   const target=snapshot?.originalId
   if(!target||busy||!paired)return
+  if(dirty.has(current)){clearTimeout(draftTimer);saveDraft(current,$('input').value)}
   drafts.set(current,$('input').value)
   openChat(target)
 }
+// All transfers and draft edits use the authenticated, encrypted request channel.
+const picks=new Map(),prefs=new Map(),versions=new Map(),dirty=new Set(),conflicts=new Map()
+let enabled=false,draftTimer,draftWrites=Promise.resolve(),downloadURL='',pushAvailable=false
+const chosen=()=>picks.get(current)||[]
+const sizeLabel=n=>n>=1048576?(n/1048576).toFixed(1)+' MB':Math.ceil(n/1024)+' KB'
+function progress(text){$('progress').hidden=!text;$('progress').textContent=text}
+function drawFiles(){
+  const bar=$('attachments');bar.replaceChildren();bar.hidden=!chosen().length
+  for(const f of chosen()){
+    const b=el('button','','');b.type='button';b.disabled=busy
+    b.append(el('span','',f.name),document.createTextNode('  '+sizeLabel(f.size)+'  ×'))
+    b.setAttribute('aria-label','移除 '+f.name)
+    b.onclick=()=>{if(!busy){picks.set(current,chosen().filter(x=>x!==f));drawFiles();updateInput()}}
+    bar.append(b)
+  }
+}
+$('pick').onclick=()=>$('picker').click()
+$('picker').onchange=()=>{
+  const files=chosen().concat(Array.from($('picker').files));$('picker').value=''
+  if(files.length>4||files.some(f=>!f.size||f.size>12582912)||files.reduce((n,f)=>n+f.size,0)>25165824){toast('最多 4 个附件，每个 1 字节至 12 MB，合计不超过 24 MB。');return}
+  picks.set(current,files);drawFiles();updateInput()
+}
+function encodeFile(b){
+  let s=''
+  for(let i=0;i<b.length;i+=8192)s+=String.fromCharCode(...b.subarray(i,i+8192))
+  return btoa(s)
+}
+async function transfer(id,files,keys){
+  const total=files.reduce((a,b)=>a+b.size,0)
+  let sent=0
+  for(const f of files){
+    progress('正在上传 '+f.name)
+    const {key}=await ask({op:'uploadStart',id,name:f.name,size:f.size})
+    if(!key)throw Error('电脑端需要升级后才能发送附件。')
+    keys.push(key)
+    for(let i=0;i<f.size;i+=49152){
+      const part=new Uint8Array(await f.slice(i,i+49152).arrayBuffer())
+      const r=await ask({op:'uploadChunk',id,key,offset:i,data:encodeFile(part)})
+      if(r.offset!==i+part.length)throw Error('传输中断，请重新发送。')
+      sent+=part.length;progress('上传中 · '+Math.round(sent/total*100)+'%')
+    }
+  }
+}
+function sheet(title){
+  if(downloadURL){URL.revokeObjectURL(downloadURL);downloadURL=''}
+  $('sheetTitle').textContent=title
+  const body=$('sheetBody');body.replaceChildren()
+  if(!$('sheet').open)$('sheet').showModal()
+  return body
+}
+$('dismiss').onclick=()=>$('sheet').close()
+$('sheet').onclose=()=>{if(downloadURL)URL.revokeObjectURL(downloadURL);downloadURL='';$('sheetBody').replaceChildren()}
+const effortLabels={none:'关闭',minimal:'最少',low:'低',medium:'中',high:'高',xhigh:'很高',max:'最大',ultra:'超高',persistent:'持续'}
+function drawTools(t){
+  $('tools').hidden=!enabled;$('pick').hidden=!enabled
+  const p=prefs.get(current)
+  $('chooseModel').textContent=p?.model?(p.model+' · '+(effortLabels[p.effort]||'默认')):'跟随对话'
+  $('chooseModel').classList.toggle('on',!!p?.model)
+  $('outputs').hidden=!t.files?.length;$('outputs').textContent='文件 '+(t.files?.length||0)
+  $('stopPC').hidden=!t.sharedTurn
+  $('draftToggle').classList.toggle('on',!!p?.sync)
+  $('draftToggle').textContent=p?.sync?'草稿同步中':'同步草稿'
+  $('conflict').hidden=!conflicts.has(current)
+}
+$('chooseModel').onclick=async()=>{
+  const body=sheet('模型与推理强度'),id=current
+  body.append(el('p','','正在查询电脑端可用模型…'))
+  try{
+    const {models}=await ask({op:'models'})
+    if(!models?.length)throw Error('电脑端暂未返回可用模型。')
+    if(id!==current||!$('sheet').open)return
+    const old=prefs.get(id)||{},m=el('select','',''),e=el('select','','')
+    m.id='modelSelect';e.id='effortSelect'
+    m.add(new Option('跟随对话',''))
+    for(const x of models)m.add(new Option(x.name||x.id,x.id))
+    m.value=models.some(x=>x.id===old.model)?old.model:''
+    m.onchange=()=>{
+      e.replaceChildren(new Option('默认',''));e.disabled=!m.value
+      for(const v of models.find(x=>x.id===m.value)?.efforts||[])e.add(new Option(effortLabels[v]||v,v))
+      if(old.model===m.value&&old.effort)e.value=old.effort
+    }
+    m.onchange()
+    const save=el('button','solid','应用到此对话')
+    save.onclick=()=>{prefs.set(id,{...old,model:m.value,effort:e.value});drawTools(snapshot);$('sheet').close()}
+    const a=el('label','','模型'),b=el('label','','推理强度');a.htmlFor=m.id;b.htmlFor=e.id
+    body.replaceChildren(a,m,b,e,el('p','','仅影响手机直接启动的任务。电脑原对话排队时请选“跟随对话”。'),save)
+  }catch(e){body.textContent=e.message}
+}
+$('outputs').onclick=()=>{
+  const body=sheet('对话文件')
+  for(const f of snapshot.files||[]){
+    const b=el('button','resultFile','')
+    b.append(el('span','fileName',f.name),el('small','',sizeLabel(f.size)))
+    b.onclick=()=>preview(f,current);body.append(b)
+  }
+}
+async function preview(file,id){
+  const body=sheet(file.name),heading=el('p','','正在读取…')
+  body.append(heading)
+  try{
+    let offset=0,kind,parts=[]
+    do{
+      const r=await ask({op:'download',key:file.key,id,offset})
+      if(!heading.isConnected||!$('sheet').open)return
+      if(r.offset!==offset||r.size!==file.size||r.size>12582912)throw Error('文件已变更，请刷新。')
+      if(!offset)kind=r.kind
+      const bytes=Uint8Array.from(atob(r.data),c=>c.charCodeAt(0))
+      if(!bytes.length&&file.size)throw Error('文件传输中断。')
+      parts.push(bytes);offset+=bytes.length;heading.textContent='读取中 '+Math.round(offset/Math.max(file.size,1)*100)+'%'
+    }while(offset<file.size)
+    const blob=new Blob(parts,{type:kind})
+    downloadURL=URL.createObjectURL(blob)
+    heading.textContent=sizeLabel(file.size)
+    if(['image/jpeg','image/png','image/webp','image/gif'].includes(kind)){
+      const img=el('img','','');img.alt=file.name;img.src=downloadURL;body.append(img)
+    }else if(kind==='text/plain'){
+      const text=await blob.slice(0,200000).text()
+      if(!heading.isConnected)return
+      body.append(el('pre','',text+(file.size>200000?'\n…仅预览前 200 KB':'')))
+    }else if(kind==='application/pdf'){
+      const open=el('a','solid','打开 PDF 预览');open.href=downloadURL;open.target='_blank';open.rel='noopener noreferrer';body.append(open)
+    }else heading.textContent+=' · 请下载后用本机应用打开'
+    const save=el('a','solid','下载到本机');save.href=downloadURL;save.download=file.name;body.append(save)
+  }catch(e){heading.textContent=e.message}
+}
+$('stopPC').onclick=()=>{if(snapshot?.sharedTurn&&confirm('确定停止电脑端正在执行的这轮任务？'))act('stopDesktop',{turn:snapshot.sharedTurn})}
+
+function syncView(t){
+  if(!t.draft||!prefs.get(t.id)?.sync||t.id!==current)return
+  const id=t.id,d=t.draft,known=versions.get(id)
+  if(known===d.rev)return
+  if(dirty.has(id)&&d.text!==$('input').value){conflicts.set(id,d);$('conflict').hidden=false;return}
+  versions.set(id,d.rev);$('input').value=d.text;drafts.set(id,d.text);resize()
+}
+function saveDraft(id,value){
+  if(!prefs.get(id)?.sync||conflicts.has(id))return draftWrites
+  dirty.add(id)
+  draftWrites=draftWrites.then(async()=>{
+    if(!paired||conflicts.has(id)||!prefs.get(id)?.sync)return
+    const res=await ask({op:'draft',id,text:value,rev:versions.get(id)??0})
+    if(res.conflict){conflicts.set(id,res);if(current===id)$('conflict').hidden=false;return}
+    versions.set(id,res.rev)
+    if((current===id?$('input').value:drafts.get(id))===value)dirty.delete(id)
+  }).catch(()=>toast('草稿同步中断，手机内容已保留。'))
+  return draftWrites
+}
+function textChanged(){
+  resize();updateInput()
+  const id=current,v=$('input').value;drafts.set(id,v)
+  if(!prefs.get(id)?.sync)return
+  dirty.add(id);clearTimeout(draftTimer);draftTimer=setTimeout(()=>saveDraft(id,v),450)
+}
+$('draftToggle').onclick=async()=>{
+  const id=current,p=prefs.get(id)||{}
+  if(!p.sync&&!confirm('与电脑上的 Pocket Codex 草稿窗口同步此对话的文字？草稿保留在当前程序内存中，附件不会同步。'))return
+  if(p.sync){
+    clearTimeout(draftTimer);await draftWrites
+    try{await ask({op:'draftOff',id,rev:versions.get(id)??0})}
+    catch(e){toast(e.message);return}
+  }
+  prefs.set(id,{...p,sync:!p.sync});conflicts.delete(id);dirty.delete(id)
+  clearTimeout(draftTimer);versions.delete(id)
+  if(!p.sync){
+    if($('input').value)dirty.add(id)
+    if(snapshot.draft?.text)syncView(snapshot)
+    else{versions.set(id,snapshot.draft?.rev??0);await saveDraft(id,$('input').value)}
+  }
+  drawTools(snapshot);updateInput()
+}
+$('keepLocal').onclick=()=>{
+  versions.set(current,conflicts.get(current).rev);conflicts.delete(current);drawTools(snapshot);saveDraft(current,$('input').value)
+}
+$('useRemote').onclick=()=>{
+  const draft=conflicts.get(current);dirty.delete(current);conflicts.delete(current);versions.delete(current)
+  syncView({id:current,draft});drawTools(snapshot);updateInput()
+}
+
 function updateInput(){
   let state=snapshot?.state,running=state==='running'
   const queue=state==='desktop'&&snapshot?.canQueue
   const writable=queue||['idle','unknown','changed'].includes(state)
-  $('input').disabled=!paired||(!writable&&!running&&state!=='queued')
+  $('input').disabled=busy||!paired||(!writable&&!running&&state!=='queued')
   $('send').setAttribute('aria-label',queue?'排队发送':'发送')
   $('send').hidden=running;$('stop').hidden=!running
   $('stop').disabled=busy||!paired
-  $('send').disabled=busy||!paired||!writable||!$('input').value.trim()
+  $('send').disabled=busy||!paired||!writable||(!$('input').value.trim()&&!chosen().length)
+  for(const k of ['pick','chooseModel','draftToggle','stopPC','outputs'])$(k).disabled=busy||!paired
+  $('back').disabled=busy
   original.disabled=busy||!paired
   $('new').disabled=busy||!paired
   $('deny').disabled=$('allow').disabled=busy||!paired
@@ -71,7 +251,7 @@ function updateInput(){
 }
 function resize(){$('input').style.height='auto';$('input').style.height=Math.min(130,$('input').scrollHeight)+'px'}
 function renderChat(t,first=false){
-  snapshot=t;const log=$('log')
+  snapshot=t;syncView(t);drawTools(t);if(first)drawFiles();const log=$('log')
   $('title').firstElementChild.textContent=t.title;$('title').lastElementChild.textContent=subtitle(t)
   original.hidden=!t.originalId
   const atEnd=first||log.scrollHeight-log.scrollTop-log.clientHeight<80
@@ -93,7 +273,7 @@ function renderChat(t,first=false){
   const a=t.approval
   $('permission').hidden=!a
   if(a){$('permission').querySelector('b').textContent='请求批准'+a.kind;$('permission').querySelector('pre').textContent=a.detail}
-  let hint={desktop:t.canQueue?'电脑正在执行。现在发送会排队，审批请在电脑处理。':'电脑端正在执行，完成后可在这里继续。',running:'Codex 正在处理…'}[t.state]||t.notice||(t.kind==='fork'?'当前是分叉，消息只发往这条分叉。':'')
+  let hint={desktop:t.sharedTurn?'已连接电脑任务，可排队发送下一条。':t.canQueue?'电脑正在执行。现在发送会排队，审批请在电脑处理。':'电脑端正在执行，完成后可在这里继续。',running:'Codex 正在处理…'}[t.state]||t.notice||(t.kind==='fork'?'当前是分叉，消息只发往这条分叉。':'')
   $('hint').hidden=!hint||!!a;$('hint').textContent=hint||''
   updateInput()
   if(atEnd)requestAnimationFrame(()=>log.scrollTop=log.scrollHeight)
@@ -124,19 +304,38 @@ async function openChat(id){
 }
 $('back').onclick=()=>{
   if(busy)return
+  if(dirty.has(current)){clearTimeout(draftTimer);saveDraft(current,$('input').value)}
   drafts.set(current,$('input').value);current='';snapshot=null;show('home');refresh()
 }
 $('new').onclick=()=>openChat('')
-$('input').oninput=()=>{resize();updateInput()}
+$('input').oninput=textChanged
 async function act(op,extra={}){
   if(busy||!current||!paired)return
-  busy=true;updateInput();const id=current
+  busy=true;updateInput();const id=current,keys=[],files=chosen(),pref=prefs.get(id)||{}
   try{
+    if(op==='send'){
+      clearTimeout(draftTimer)
+      if(pref.sync){
+        if(dirty.has(id))await saveDraft(id,$('input').value)
+        await draftWrites
+        if(conflicts.has(id))throw Error('请先选择要保留的草稿。')
+        extra.draftRev=versions.get(id)??0
+      }
+      if(files.length){await transfer(id,files,keys);extra.attachments=keys}
+      if(pref.model){extra.model=pref.model;extra.effort=pref.effort}
+    }
     const result=await ask({op,id,...extra})
+    if(op==='send'){
+      picks.delete(id);drawFiles()
+      if(result.draft&&!result.draft.conflict)versions.set(id,result.draft.rev)
+    }
     if(op==='send'&&$('input').value.trim()===extra.text){$('input').value='';drafts.delete(id);resize()}
-    if(op==='send')renderChat({...snapshot,state:result.queued?'queued':'running',notice:result.queued?'已排队，等待电脑端接收。':'',items:[...snapshot.items,{role:'me',text:extra.text}]})
-  }catch(e){toast(e.message)}
-  finally{busy=false;updateInput();refresh()}
+    if(op==='send')renderChat({...snapshot,state:result.queued?'queued':'running',notice:result.queued?'已排队，等待电脑端接收。':'',draft:undefined,items:[...snapshot.items,{role:'me',text:[extra.text,...files.map(f=>f.name)].filter(Boolean).join('\n')}]})
+  }catch(e){
+    toast(e.message)
+    if(paired)for(const key of keys)ask({op:'uploadCancel',id,key}).catch(()=>{})
+  }
+  finally{busy=false;progress('');drawFiles();updateInput();refresh()}
 }
 $('compose').onsubmit=e=>{e.preventDefault();if(!$('send').disabled)act('send',{text:$('input').value.trim(),queue:snapshot?.canQueue===true})}
 $('input').onkeydown=e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)&&!e.isComposing){e.preventDefault();$('compose').requestSubmit()}}
@@ -234,8 +433,37 @@ async function prepare(){
   await connect()
 }
 
+$('pushToggle').onclick=async()=>{
+  const btn=$('pushToggle')
+  if(!paired||!isPages||!pushAvailable)return
+  btn.disabled=true
+  try{
+    if(btn.classList.contains('on')){
+      await ask({op:'pushOff'})
+      btn.classList.remove('on');btn.textContent='开启任务通知'
+      const reg=await navigator.serviceWorker?.getRegistration(pageURL)
+      if(reg?.scope===pageURL)await (await reg.pushManager.getSubscription())?.unsubscribe()
+      toast('已关闭任务通知。');return
+    }
+    if(!('serviceWorker' in navigator)||!('Notification' in window)||!('PushManager' in window))throw Error('此浏览器不支持推送。iPhone 请先添加到主屏幕，再从图标打开。')
+    if(await Notification.requestPermission()!=='granted')throw Error('请在浏览器设置中允许通知。')
+    const reg=await navigator.serviceWorker.register('./notify.js',{scope:'./'})
+    await navigator.serviceWorker.ready
+    const {key}=await ask({op:'pushKey'})
+    let sub=await reg.pushManager.getSubscription()
+    if(sub&&encodeFile(new Uint8Array(sub.options.applicationServerKey)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')!==key){
+      await sub.unsubscribe();sub=null
+    }
+    if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:bytes(key)})
+    await ask({op:'pushOn',subscription:sub.toJSON()})
+    btn.classList.add('on');btn.textContent='任务通知已开启'
+    toast('手机发起的任务结束时会提醒你，通知不含聊天正文。')
+  }catch(e){toast(e.name==='Error'?e.message:'订阅失败，请检查浏览器通知权限和网络。')}
+  finally{btn.disabled=false}
+}
+
 function expired(){
-  userClosed=true;paired=false;raw='';record=null;current='';snapshot=null;drafts.clear()
+  userClosed=true;paired=false;raw='';record=null;current='';snapshot=null;drafts.clear();picks.clear();prefs.clear();dirty.clear();conflicts.clear();versions.clear();clearTimeout(draftTimer);$('sheet').close();$('attachments').replaceChildren()
   $('log').replaceChildren();$('list').replaceChildren();$('input').value=''
   $('permission').querySelector('pre').textContent=''
   if(isPages)dbOp('del').catch(()=>{});status('未配对');gate('需要重新配对','配对已到期或被撤销。请扫描电脑上的新二维码。')
@@ -281,6 +509,10 @@ async function connect(){
         if(socket!==ws||socket.readyState!==1)return
         if(info.issued)await remember(info)
         if(socket!==ws||socket.readyState!==1)return
+        if(info.pushError)toast('上次任务通知发送失败，请检查网络或重新订阅。');enabled=info.features===32;pushAvailable=!!info.push
+        $('pushToggle').hidden=!pushAvailable
+        $('pushToggle').classList.toggle('on',!!info.subscribed)
+        $('pushToggle').textContent=info.subscribed?'任务通知已开启':'开启任务通知'
         paired=true;delay=1200;clearTimeout(timer);status('已连接',true);updateInput()
         if(current){try{const list=await ask({op:'list'});if(!list.threads.some(t=>t.id===current))current=''}catch{current=''}}
         show(current?'chat':'home')

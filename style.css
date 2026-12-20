@@ -28,3 +28,25 @@ textarea{resize:none;max-height:130px;outline:0;min-width:0;flex:1;padding:6px 0
 #saveTip{background:var(--light);color:var(--green);font-size:13px;line-height:1.6;border-radius:13px;margin-top:18px;padding:12px 14px}
 #list details{margin-top:20px}#list summary{cursor:pointer;padding:12px 0;color:var(--dim);font-size:14px}
 .original{flex:none;align-self:center;background:var(--light);color:var(--green);margin:10px 0 0;font-weight:600;border-radius:22px;font-size:14px;padding:10px 20px}
+
+#tools,#attachments,#conflict{display:flex;gap:7px;align-items:center;overflow-x:auto;margin:0 0 8px;scrollbar-width:none;padding-block:2px}
+#tools button,#attachments button,#conflict button,#pushToggle{flex:none;border-radius:20px;padding:7px 11px;background:#edf2ef;color:#486058;font-size:13px;max-width:75vw;white-space:nowrap}
+#tools button.on,#pushToggle.on,#attachments button{background:var(--light);color:var(--green)}
+#tools #stopPC{color:#9b3427;background:#fff0e9}
+#attachments button span,.fileName{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+#pick{height:36px;width:32px;flex:none;color:var(--green)}
+#progress,#conflict{font-size:13px;color:var(--green);margin:5px 4px 10px}
+#sheet{width:min(92vw,540px);max-height:82dvh;overflow:auto;border:0;border-radius:24px;padding:20px;background:white;color:var(--ink);box-shadow:0 14px 56px #102b2322}
+#sheet::backdrop{background:#11291f66}
+#sheetTitle{overflow-wrap:anywhere}
+#dismiss{width:38px;height:38px;flex:none;font-size:26px;border-radius:50%;background:var(--bg)}
+#sheetBody>p,#sheetBody>label{display:block;font-size:14px;color:var(--dim);margin:16px 0 6px}
+#sheetBody select{display:block;width:100%;font-size:16px;color:var(--ink);padding:12px;border:1px solid #dae4dd;border-radius:12px;background:white}
+#sheetBody .solid{width:100%;margin-top:16px;text-decoration:none;display:flex;align-items:center;justify-content:center}
+#sheetBody img{width:100%;height:auto;display:block;margin-top:12px;border-radius:12px}
+#sheetBody pre{max-height:48vh;overflow:auto}
+#sheetBody .resultFile{display:flex;width:100%;justify-content:space-between;text-align:left;padding:14px 2px;border-bottom:1px solid var(--muted);gap:8px}
+#sheetBody small{color:var(--dim);flex:none}
+#pushToggle{margin:14px 0 0}
+#toast{pointer-events:none}
+@media(max-width:390px){#tools button{font-size:12px;padding:7px 9px}#compose{gap:5px;padding-left:10px}#bottom{padding-inline:10px}}
