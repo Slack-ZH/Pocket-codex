@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' https://api.github.com wss://*.trycloudflare.com; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="robots" content="noindex,nofollow">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="theme-color" content="#fafbf9"><meta name="referrer" content="no-referrer"><title>Pocket Codex</title>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="style.css"><script defer src="app.js"></script>
+</head>
+<body>
+<main id="shell">
+<header>
+<button id="back" aria-label="返回对话列表" hidden><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+<div class="brand" id="brand"><svg viewBox="0 0 36 36"><rect width="36" height="36" rx="11" fill="currentColor" stroke="none"/><path d="M9 12l6 6-6 6M19 24h8" stroke="white" stroke-width="2.4"/><circle cx="26" cy="11" r="2" fill="#8ce9b8" stroke="none"/></svg><b>Pocket Codex</b></div>
+<div id="title" hidden><b></b><small></small></div>
+<span id="status"><i></i><span>准备中</span></span>
+</header>
+<section id="gate" class="center">
+<div class="halo"><svg viewBox="0 0 24 24"><path d="M4 9V6q0-2 2-2h3m6 0h3q2 0 2 2v3m0 6v3q0 2-2 2h-3m-6 0H6q-2 0-2-2v-3m0-3h16"/></svg></div>
+<h1>连接你的电脑</h1><p>请用手机相机扫描电脑上的配对二维码。</p>
+<button id="retry" class="solid" hidden>重新连接</button></section>
+<section id="home" hidden>
+<div class="row"><h1>最近对话</h1><button class="solid" id="new"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>新对话</button></div>
+<p id="saveTip" hidden>已配对。30 天内用同一浏览器打开此固定网址即可重连。</p><div id="list"></div></section>
+<section id="chat" hidden>
+<div id="log" role="log" aria-label="消息"></div>
+<div id="bottom">
+<div id="permission" hidden><b></b><pre></pre><div class="row"><button id="deny">拒绝</button><button id="allow" class="solid">允许这次</button></div></div>
+<div id="hint" hidden></div>
+<form id="compose"><textarea id="input" rows="1" aria-label="发送给 Codex" placeholder="给 Codex 发消息…" maxlength="12000"></textarea>
+<button type="submit" aria-label="发送" id="send" disabled><svg viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button>
+<button type="button" aria-label="停止任务" id="stop" hidden><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></svg></button>
+</form></div></section>
+<div id="toast" role="alert" hidden></div>
+</main></body></html>
