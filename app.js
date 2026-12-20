@@ -35,13 +35,13 @@ function renderList(threads){
 }
 function updateInput(){
   let state=snapshot?.state,running=state==='running'
-  $('input').disabled=!paired||!['idle','running'].includes(state)
+  $('input').disabled=!paired||(!['idle','unknown','changed'].includes(state)&&!running)
   $('send').hidden=running;$('stop').hidden=!running
   $('stop').disabled=busy||!paired
-  $('send').disabled=busy||!paired||state!=='idle'||!$('input').value.trim()
+  $('send').disabled=busy||!paired||!['idle','unknown','changed'].includes(state)||!$('input').value.trim()
   $('new').disabled=busy||!paired
   $('deny').disabled=$('allow').disabled=busy||!paired
-  $('input').placeholder=running?'正在执行…':state==='idle'?'给 Codex 发消息…':'当前对话只读'
+  $('input').placeholder=running?'正在执行…':'给 Codex 发消息…'
 }
 function resize(){$('input').style.height='auto';$('input').style.height=Math.min(130,$('input').scrollHeight)+'px'}
 function renderChat(t,first=false){
@@ -66,7 +66,7 @@ function renderChat(t,first=false){
   const a=t.approval
   $('permission').hidden=!a
   if(a){$('permission').querySelector('b').textContent='请求批准'+a.kind;$('permission').querySelector('pre').textContent=a.detail}
-  let hint={desktop:'电脑端正在执行，完成后可在这里继续。',unknown:'暂时无法确认任务状态，已切换为只读。',changed:'电脑端有新的修改，请重启电脑上的 Pocket Codex 后继续。',running:'Codex 正在处理…'}[t.state]||t.notice
+  let hint={desktop:'电脑端正在执行，完成后可在这里继续。',running:'Codex 正在处理…'}[t.state]||t.notice
   $('hint').hidden=!hint||!!a;$('hint').textContent=hint||''
   updateInput()
   if(atEnd)requestAnimationFrame(()=>log.scrollTop=log.scrollHeight)
@@ -287,4 +287,6 @@ setInterval(()=>{tick++;if(record&&record.until*1000<=Date.now()){if(ws)ws.close
   if(current&&['desktop','running','unknown'].includes(snapshot?.state)||tick%6===0)refresh()
 },1800)
 prepare().catch(()=>gate('连接失败','请重新扫码或使用系统浏览器打开。',true))
+
+
 
