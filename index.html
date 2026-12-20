@@ -5,7 +5,7 @@
 <meta name="robots" content="noindex,nofollow">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-visual">
 <meta name="theme-color" content="#fafbf9"><meta name="referrer" content="no-referrer"><title>Pocket Codex</title>
-<link rel="manifest" href="./manifest.webmanifest"><link rel="icon" href="data:,"><link rel="stylesheet" href="style.css?v=33"><script defer src="app.js?v=33"></script>
+<link rel="manifest" href="./manifest.webmanifest"><link rel="icon" href="data:,"><link rel="stylesheet" href="style.css?v=34"><script defer src="app.js?v=34"></script>
 </head>
 <body>
 <main id="shell">
@@ -15,13 +15,20 @@
 <div id="title" hidden><b></b><small></small></div>
 <span id="status"><i></i><span>准备中</span></span>
 </header>
+<button id="inbox" hidden aria-live="polite"></button>
 <section id="gate" class="center">
 <div class="halo"><svg viewBox="0 0 24 24"><path d="M4 9V6q0-2 2-2h3m6 0h3q2 0 2 2v3m0 6v3q0 2-2 2h-3m-6 0H6q-2 0-2-2v-3m0-3h16"/></svg></div>
 <h1>连接你的电脑</h1><p>请用手机相机扫描电脑上的配对二维码。</p>
+<form id="joinHome" hidden autocomplete="off">
+<label for="homeCode">Safari 已连接？使用一次性连接码</label>
+<input id="homeCode" type="password" autocomplete="off" maxlength="128" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="在这里粘贴连接码">
+<button class="solid" type="submit" id="joinNow">连接主屏幕</button>
+<small>在 Safari 的「最近对话」点「连接主屏幕」，复制后回到这里粘贴。</small>
+</form>
 <button id="retry" class="solid" hidden>重新连接</button></section>
 <section id="home" hidden>
 <div class="row"><h1>最近对话</h1><button class="solid" id="new"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>新对话</button></div>
-<button id="pushToggle" hidden>开启任务通知</button><p id="saveTip" hidden>已配对。30 天内用同一浏览器打开此固定网址即可重连。</p><div id="list"></div></section>
+<div class="homeActions"><button id="pushToggle" hidden>开启任务通知</button><button id="shareHome" hidden>连接主屏幕</button></div><p id="saveTip" hidden>已配对。30 天内用同一浏览器打开此固定网址即可重连。</p><div id="list"></div></section>
 <section id="chat" hidden>
 <div id="log" role="log" aria-label="消息"></div>
 <div id="bottom">
@@ -40,7 +47,7 @@
 <button type="submit" aria-label="发送" id="send" disabled><svg viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button>
 <button type="button" aria-label="停止任务" id="stop" hidden><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></svg></button>
 </form></div></section>
-<dialog id="sheet">
+<dialog id="sheet" aria-labelledby="sheetTitle">
 <div class="row"><b id="sheetTitle"></b><button id="dismiss" aria-label="关闭">×</button></div>
 <div id="sheetBody"></div>
 </dialog>

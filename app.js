@@ -23,7 +23,7 @@ function show(name){
     if(name==='home'&&prev==='chat')$('home').scrollTop=homeTop
     enter($(name),prev==='chat'?-17:0,prev==='gate'?6:0)
   }
-  scheduleLayout()
+  drawInbox(inboxItems);scheduleLayout()
 }
 
 // Use the visible viewport exactly once. Safari can pan it over the layout
@@ -410,6 +410,7 @@ function updateInput(){
   $('stop').disabled=busy||!paired
   $('send').disabled=busy||!paired||!writable||(!$('input').value.trim()&&!chosen().length)
   for(const k of ['pick','chooseModel','draftToggle','stopPC','outputs'])$(k).disabled=busy||!paired
+  $('inbox').disabled=busy
   $('back').disabled=busy
   original.disabled=busy||!paired
   $('new').disabled=busy||!paired
@@ -439,7 +440,15 @@ function renderChat(t,first=false){
   }
   const a=t.approval
   $('permission').hidden=!a
-  if(a){$('permission').querySelector('b').textContent='请求批准'+a.kind;$('permission').querySelector('pre').textContent=a.detail}
+  if(a){
+    if($('permission').dataset.key!==a.key){$('permission').dataset.key=a.key;$('toast').hidden=true}
+    $('permission').querySelector('b').textContent='待审批 · '+a.kind
+    const pre=$('permission').querySelector('pre')
+    if(pre.textContent!==a.detail){pre.textContent=a.detail;pre.scrollTop=0}
+    $('allow').hidden=a.canAccept===false;$('deny').hidden=a.canDecline===false
+    $('allow').textContent=a.kind==='本轮权限'?'允许本轮':'允许这次'
+  }
+  drawInbox(inboxItems)
   let hint={desktop:t.sharedTurn?'已连接电脑任务，可排队发送下一条。':t.canQueue?'电脑正在执行。现在发送会排队，审批请在电脑处理。':'电脑端正在执行，完成后可在这里继续。',running:'Codex 正在处理…'}[t.state]||t.notice||(t.kind==='fork'?'当前是分叉，消息只发往这条分叉。':'')
   $('hint').hidden=!hint||!!a;$('hint').textContent=hint||''
   updateInput()
@@ -514,8 +523,14 @@ async function act(op,extra={}){
 $('compose').onsubmit=e=>{e.preventDefault();if(!composing&&!$('send').disabled)act('send',{text:$('input').value.trim(),queue:snapshot?.canQueue===true})}
 $('input').onkeydown=e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)&&!e.isComposing){e.preventDefault();$('compose').requestSubmit()}}
 $('stop').onclick=()=>act('stop')
-$('allow').onclick=()=>act('decide',{key:snapshot.approval.key,decision:'accept'})
-$('deny').onclick=()=>act('decide',{key:snapshot.approval.key,decision:'decline'})
+function decide(decision){
+  const item=snapshot?.approval
+  if(!item||busy||!paired)return
+  if(decision==='accept'&&!confirm((item.kind==='本轮权限'?'仅为当前这轮授予所列权限？':'仅允许这一次操作？')+'\n'+snapshot.title))return
+  act('decide',{key:item.key,decision}).finally(pollInbox)
+}
+$('allow').onclick=()=>decide('accept')
+$('deny').onclick=()=>decide('decline')
 const pageURL=new URL('./',location.href).href
 const isPages=/^[a-z0-9-]+\.github\.io$/i.test(location.hostname)
 const isTunnel=/^[a-z0-9-]+\.trycloudflare\.com$/i.test(location.hostname)
@@ -524,6 +539,88 @@ if(fragment)history.replaceState(null,'',location.pathname)
 const scan=isPages && /^pc3=([a-f0-9]{20,64})\.([\w-]{43})$/.exec(fragment)
 let raw=scan?scan[2]:isTunnel?fragment:'',gist=scan?scan[1]:'',record=null,connecting=false
 let lastURL='',nextRead=0,latest=0,fetchError=''
+const standalone=!!navigator.standalone||matchMedia('(display-mode: standalone)').matches
+let ticket=null,homeSlot=standalone,canShare=false,hasInbox=false,inboxBusy=false,inboxItems=[]
+function showJoin(message=''){
+  if(!isPages)return
+  userClosed=true;ticket=null;raw='';gist=''
+  $('joinHome').hidden=false;$('joinNow').disabled=false
+  status('未配对')
+  gate(message?'连接码不可用':'连接你的电脑',message||(standalone?'主屏幕首次使用需要授权，Safari 会保持配对。':'首次使用请扫描电脑上的配对二维码。'))
+}
+$('joinNow').onpointerdown=e=>e.preventDefault()
+$('joinHome').onsubmit=e=>{
+  e.preventDefault()
+  if(paired||connecting||record||!isPages||ws&&ws.readyState<=1)return
+  const source=$('homeCode').value.trim()
+  $('homeCode').value=''
+  const m=/^PC34\.([a-z0-9-]{1,63})\.([a-zA-Z0-9_-]{43})$/.exec(source)
+  if(!m){showJoin('请粘贴从 Safari 复制的完整连接码。');return}
+  ticket={target:'https://'+m[1]+'.trycloudflare.com',secret:m[2]}
+  $('homeCode').blur();$('joinNow').disabled=true;$('joinHome').hidden=true
+  userClosed=false;connect()
+}
+$('shareHome').onclick=async()=>{
+  if(!canShare||!paired)return
+  const body=sheet('连接主屏幕')
+  const explanation=el('p','','只在你自己的主屏幕应用里粘贴。拿到此码的人可以控制电脑，请勿转发或截图。两分钟内有效，只能用一次。')
+  const create=el('button','solid','生成一次性连接码')
+  const help=el('p','','复制后，从主屏幕打开 Pocket Codex，粘贴并点「连接主屏幕」。')
+  body.append(explanation,create,help)
+  create.onclick=async()=>{
+    create.disabled=true
+    try{
+      let {code}=await ask({op:'handoff'})
+      if(!$('sheet').open||!create.isConnected)return
+      const copy=el('button','solid','复制连接码')
+      const expire=setTimeout(()=>{code='';if(copy.isConnected){copy.disabled=true;copy.textContent='已过期，请关闭后重新生成'}},120000)
+      $('sheet').addEventListener('close',()=>{clearTimeout(expire);code=''}, {once:true})
+      copy.onclick=async()=>{
+        if(!code)return
+        try{
+          if(!navigator.clipboard?.writeText)throw Error()
+          await navigator.clipboard.writeText(code)
+        }catch{
+          const field=el('textarea','copyFallback','')
+          field.readOnly=true;field.value=code;body.append(field);field.select()
+          let ok=false
+          try{ok=document.execCommand('copy')}catch{}
+          field.remove()
+          if(!ok){help.textContent='复制失败，请允许 Safari 使用剪贴板，再点复制。';return}
+        }
+        code='';copy.disabled=true;copy.textContent='已复制，请切回主屏幕应用'
+      }
+      create.replaceWith(copy)
+    }catch(e){create.disabled=false;help.textContent=e.message}
+  }
+}
+function drawInbox(rows){
+  inboxItems=rows
+  const other=rows.filter(r=>r.id!==current)
+  const btn=$('inbox')
+  btn.hidden=!paired||activeView==='gate'||!other.length
+  btn.textContent=other.length?'待审批 '+other.length+' · '+other[0].title+' ›':''
+  btn.disabled=busy
+}
+$('inbox').onclick=()=>{
+  const row=inboxItems.find(r=>r.id!==current)
+  if(!row||busy||!paired)return
+  if(current){flushDraft();drafts.set(current,composer.value)}
+  openChat(row.id)
+}
+async function pollInbox(){
+  if(!paired||!hasInbox||inboxBusy||document.hidden||busy)return
+  inboxBusy=true
+  const session=ws
+  try{
+    const {pending}=await ask({op:'approvals'})
+    if(session!==ws||!paired||!Array.isArray(pending))return
+    drawInbox(pending)
+    if(current&&(pending.find(r=>r.id===current)?.key||'')!==(snapshot?.approval?.key||''))refresh()
+  }catch{}finally{inboxBusy=false}
+}
+setInterval(pollInbox,2400)
+
 const validKey=s=>/^[\w-]{43}$/.test(s)
 const bytes=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')+'='.repeat((4-s.length%4)%4)),c=>c.charCodeAt(0))
 const aes=(buf,modes)=>crypto.subtle.importKey('raw',buf,'AES-GCM',false,modes)
@@ -549,13 +646,15 @@ function dbOp(action,value){
 async function remember(info){
   if(!isPages||!gist||!validKey(info.issued)||!Number.isSafeInteger(info.until))throw Error('无效配对')
   const b=bytes(info.issued)
-  record={key:await aes(b,['encrypt','decrypt']),box:await boxKey(b),gist,until:info.until,latest:0}
+  record={key:await aes(b,['encrypt','decrypt']),box:await boxKey(b),gist,until:info.until,latest:0,homeSlot}
   raw='';latest=0;nextRead=0
+  let saved=false
   try{
-    await dbOp('set',record)
-    toast('已配对 30 天。下次直接打开这个固定网址。')
+    await dbOp('set',record);saved=true
+    toast(info.joinGist?'主屏幕已连接，沿用原配对有效期。':'已配对 30 天。下次直接打开这个固定网址。')
     if(navigator.storage?.persist)navigator.storage.persist().catch(()=>{})
-  }catch{$('saveTip').textContent='浏览器未保存凭据。请使用普通浏览模式，在电脑上撤销后重新配对。'}
+  }catch{$('saveTip').textContent=info.joinGist?'主屏幕无法保存配对。请检查存储空间，重开后从 Safari 重新授权。':'浏览器未保存凭据。请使用普通浏览模式，在电脑上撤销后重新配对。'}
+  if(info.joinGist&&saved)$('saveTip').textContent='主屏幕已连接，原配对有效期内可直接打开。'
   $('saveTip').hidden=false
 }
 async function discover(box){
@@ -602,7 +701,7 @@ async function prepare(){
   if(window.top!==window.self){gate('请直接打开网页','此页面不能嵌入其他网站。');return}
   if(isPages&&!scan){
     try{record=await dbOp('get')}catch{}
-    if(record){gist=record.gist;latest=record.latest||0}
+    if(record){gist=record.gist;latest=record.latest||0;homeSlot=standalone||!!record.homeSlot}
   }
   await connect()
 }
@@ -631,7 +730,7 @@ $('pushToggle').onclick=async()=>{
     if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:bytes(key)})
     await ask({op:'pushOn',subscription:sub.toJSON()})
     btn.classList.add('on');btn.textContent='任务通知已开启'
-    toast('手机发起的任务结束时会提醒你，通知不含聊天正文。')
+    toast('有待审批操作或手机任务结束时会提醒你，通知不含聊天和命令。')
   }catch(e){toast(e.name==='Error'?e.message:'订阅失败，请检查浏览器通知权限和网络。')}
   finally{btn.disabled=false}
 }
@@ -640,23 +739,24 @@ function expired(){
   userClosed=true;paired=false;raw='';record=null;current='';snapshot=null;drafts.clear();picks.clear();prefs.clear();dirty.clear();conflicts.clear();versions.clear();clearTimeout(draftTimer);$('sheet').close();$('attachments').replaceChildren()
   $('log').replaceChildren();$('list').replaceChildren();$('input').value=''
   $('permission').querySelector('pre').textContent=''
-  if(isPages)dbOp('del').catch(()=>{});status('未配对');gate('需要重新配对','配对已到期或被撤销。请扫描电脑上的新二维码。')
+  if(isPages){dbOp('del').catch(()=>{});$('joinHome').hidden=false;$('joinNow').disabled=false}status('未配对');gate('需要重新配对','配对已到期或被撤销。请扫描电脑上的新二维码。')
 }
 async function connect(){
   clearTimeout(retryTimer)
   if(window.top!==window.self||connecting||ws&&ws.readyState<=1)return
   if(record&&record.until*1000<=Date.now()){expired();return}
-  if(!record&&!validKey(raw)){status('未配对');gate('连接你的电脑','请用手机相机扫描电脑上的配对二维码。');return}
+  if(!record&&!ticket&&!validKey(raw)){if(isPages){showJoin();return}status('未配对');gate('连接你的电脑','请用手机相机扫描电脑上的配对二维码。');return}
   if(!window.crypto?.subtle){status('无法连接');gate('请使用系统浏览器','请在 Safari 或 Chrome 中打开完整的扫码链接。');return}
   userClosed=false;status('连接中')
   if(activeView==='gate')gate('正在连接电脑','请保持电脑端程序运行。')
   connecting=true
   let key,target
   try{
-    key=record?record.key:await aes(bytes(raw),['encrypt','decrypt'])
-    target=isPages?await discover(record?record.box:await boxKey(bytes(raw))):location.origin
+    key=record?record.key:await aes(bytes(ticket?.secret||raw),['encrypt','decrypt'])
+    target=ticket?ticket.target:isPages?await discover(record?record.box:await boxKey(bytes(raw))):location.origin
   }catch(e){
     status('暂时离线')
+    if(ticket){showJoin('请重新复制连接码。');return}
     gate('地址查询失败',e.message,true)
     retryTimer=setTimeout(connect,Math.max(5000,nextRead-Date.now()))
     return
@@ -679,9 +779,16 @@ async function connect(){
     if(ws!==socket)return
     if(typeof e.data==='string'&&!challenge){
       challenge=e.data
-      ask({op:'hello'}).then(async info=>{
+      ask({op:'hello',surface:homeSlot?'home':'browser',join:ticket?pageURL:undefined}).then(async info=>{
         if(socket!==ws||socket.readyState!==1)return
+        if(ticket){
+          if(!info.issued||!/^[a-f0-9]{20,64}$/.test(info.joinGist||''))throw Error('连接码无效')
+          gist=info.joinGist;homeSlot=true;ticket=null;lastURL=target
+        }
         if(info.issued)await remember(info)
+        $('joinHome').hidden=true
+        canShare=isPages&&!!info.handoff;hasInbox=!!info.approvalInbox
+        $('shareHome').hidden=!canShare||homeSlot
         if(socket!==ws||socket.readyState!==1)return
         if(info.pushError)toast('上次任务通知发送失败，请检查网络或重新订阅。');enabled=info.features>=32;pushAvailable=!!info.push
         $('pushToggle').hidden=!pushAvailable
@@ -690,8 +797,8 @@ async function connect(){
         paired=true;delay=1200;clearTimeout(timer);status('已连接',true);updateInput()
         if(current){try{const list=await ask({op:'list'});if(!list.threads.some(t=>t.id===current))current=''}catch{current=''}}
         show(current?'chat':'home')
-        await refresh()
-      }).catch(()=>{})
+        await refresh();pollInbox()
+      }).catch(()=>socket.close())
       return
     }
     reads=reads.then(async()=>{
@@ -705,9 +812,11 @@ async function connect(){
     clearTimeout(timer)
     for(const p of pending.values()){clearTimeout(p.timeout);p.reject(Error('连接已断开，请在重连后确认任务状态。'))}
     pending.clear();if(ws!==socket)return
-    paired=false;updateInput();status('已断开')
+    paired=false;updateInput();status('已断开');drawInbox([]);hasInbox=false
+    if($('sheet').open)$('sheet').close()
+    if(ticket){showJoin('连接码已使用、过期或电脑暂时离线。请在 Safari 重新生成。');return}
     if(e.code===4001){expired();return}
-    if(e.code===4002){userClosed=true;gate('另一页面已连接','请只保留一个控制页面，或点下方按钮切回。',true);return}
+    if(e.code===4002){userClosed=true;gate('另一页面已连接','同一入口已有页面连接。点下方按钮切回此页面。',true);return}
     if(e.code===4004){userClosed=true;gate('保存失败','请检查 Windows 本地应用数据目录的写入权限。');return}
     if(activeView==='gate')gate('暂时连不上电脑',record?'等待电脑上线并更新地址。若已撤销配对，请扫描新二维码。':'请确认程序正在运行，并使用当前二维码。',true)
     if(!document.hidden){
@@ -716,7 +825,7 @@ async function connect(){
   }
 }
 $('retry').onclick=()=>{if(nextRead<Date.now()+62000)nextRead=0;connect()}
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!userClosed){if(!paired)connect();else refresh()}})
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!userClosed){if(!paired)connect();else{refresh();pollInbox()}}})
 setInterval(()=>{tick++;if(record&&record.until*1000<=Date.now()){if(ws)ws.close();expired();return}if(!paired||document.hidden||busy)return
   if(current&&(['desktop','running','unknown','queued'].includes(snapshot?.state)||tick%2===0)||tick%6===0)refresh()
 },1800)
