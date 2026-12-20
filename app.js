@@ -23,15 +23,37 @@ function ago(ts){
   if(seconds<86400)return Math.floor(seconds/3600)+' 小时前'
   let d=new Date(ts*1000);return (d.getMonth()+1)+' 月 '+d.getDate()+' 日'
 }
+const labels={desktop:'电脑原对话',mobile:'手机新建',cli:'命令行',exec:'命令行任务',fork:'分叉',other:'其他会话'}
+let historyOpen=false
+function subtitle(t){
+  return [labels[t.kind],t.folder,t.id?.slice(-6)].filter(Boolean).join(' · ')
+}
 function renderList(threads){
-  const frag=document.createDocumentFragment()
+  const frag=document.createDocumentFragment(),extra=document.createElement('details')
+  extra.open=historyOpen
+  extra.ontoggle=()=>{if(extra.isConnected)historyOpen=extra.open}
+  const summary=el('summary','','')
+  extra.append(summary)
+  let count=0
   for(const t of threads){
     const b=el('button','thread',''),s=el('span','summary','')
-    s.append(el('b','',t.title),el('small','',t.folder));b.append(s,el('time','',ago(t.time)))
-    b.onclick=()=>openChat(t.id);frag.append(b)
+    s.append(el('b','',t.title),el('small','',subtitle(t)));b.append(s,el('time','',ago(t.time)))
+    const archivedKind=['exec','fork','cli'].includes(t.kind)
+    b.onclick=()=>openChat(t.id)
+    if(archivedKind){extra.append(b);count++}else frag.append(b)
   }
   if(!threads.length)frag.append(el('p','empty','还没有对话，点右上角开始吧。'))
+  if(count){summary.textContent='分叉与命令行（'+count+'）';frag.append(extra)}
   $('list').replaceChildren(frag)
+}
+const original=el('button','original','回到原对话')
+original.hidden=true
+$('chat').prepend(original)
+original.onclick=()=>{
+  const target=snapshot?.originalId
+  if(!target||busy||!paired)return
+  drafts.set(current,$('input').value)
+  openChat(target)
 }
 function updateInput(){
   let state=snapshot?.state,running=state==='running'
@@ -39,6 +61,7 @@ function updateInput(){
   $('send').hidden=running;$('stop').hidden=!running
   $('stop').disabled=busy||!paired
   $('send').disabled=busy||!paired||!['idle','unknown','changed'].includes(state)||!$('input').value.trim()
+  original.disabled=busy||!paired
   $('new').disabled=busy||!paired
   $('deny').disabled=$('allow').disabled=busy||!paired
   $('input').placeholder=running?'正在执行…':'给 Codex 发消息…'
@@ -46,7 +69,8 @@ function updateInput(){
 function resize(){$('input').style.height='auto';$('input').style.height=Math.min(130,$('input').scrollHeight)+'px'}
 function renderChat(t,first=false){
   snapshot=t;const log=$('log')
-  $('title').firstElementChild.textContent=t.title;$('title').lastElementChild.textContent=t.folder
+  $('title').firstElementChild.textContent=t.title;$('title').lastElementChild.textContent=subtitle(t)
+  original.hidden=!t.originalId
   const atEnd=first||log.scrollHeight-log.scrollTop-log.clientHeight<80
   let hash=JSON.stringify(t.items)
   if(first||hash!==lastHash){
@@ -66,7 +90,7 @@ function renderChat(t,first=false){
   const a=t.approval
   $('permission').hidden=!a
   if(a){$('permission').querySelector('b').textContent='请求批准'+a.kind;$('permission').querySelector('pre').textContent=a.detail}
-  let hint={desktop:'电脑端正在执行，完成后可在这里继续。',running:'Codex 正在处理…'}[t.state]||t.notice
+  let hint={desktop:'电脑端正在执行，完成后可在这里继续。',running:'Codex 正在处理…'}[t.state]||t.notice||(t.kind==='fork'?'当前是分叉，消息只发往这条分叉。':'')
   $('hint').hidden=!hint||!!a;$('hint').textContent=hint||''
   updateInput()
   if(atEnd)requestAnimationFrame(()=>log.scrollTop=log.scrollHeight)
@@ -91,6 +115,7 @@ async function openChat(id){
   busy=true;updateInput()
   try{
     const t=await ask(id?{op:'read',id}:{op:'new'})
+    if(id&&id!==t.id)throw Error('会话编号不匹配，请回到列表重试。')
     current=t.id;show('chat');$('input').value=drafts.get(current)||'';resize();renderChat(t,true)
   }catch(e){toast(e.message)}finally{busy=false;updateInput()}
 }
@@ -287,6 +312,3 @@ setInterval(()=>{tick++;if(record&&record.until*1000<=Date.now()){if(ws)ws.close
   if(current&&['desktop','running','unknown'].includes(snapshot?.state)||tick%6===0)refresh()
 },1800)
 prepare().catch(()=>gate('连接失败','请重新扫码或使用系统浏览器打开。',true))
-
-
-

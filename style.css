@@ -26,4 +26,5 @@ textarea{resize:none;max-height:130px;outline:0;min-width:0;flex:1;padding:6px 0
 @media(min-width:760px){header{padding:0 30px}#home,#log{padding-left:32px;padding-right:32px}#bottom{padding-left:28px;padding-right:28px}}
 @media(max-height:480px){header{min-height:52px}#bottom{padding-top:3px;padding-bottom:6px}.empty{margin-top:5vh}}
 #saveTip{background:var(--light);color:var(--green);font-size:13px;line-height:1.6;border-radius:13px;margin-top:18px;padding:12px 14px}
-
+#list details{margin-top:20px}#list summary{cursor:pointer;padding:12px 0;color:var(--dim);font-size:14px}
+.original{flex:none;align-self:center;background:var(--light);color:var(--green);margin:10px 0 0;font-weight:600;border-radius:22px;font-size:14px;padding:10px 20px}
