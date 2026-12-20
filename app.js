@@ -57,14 +57,17 @@ original.onclick=()=>{
 }
 function updateInput(){
   let state=snapshot?.state,running=state==='running'
-  $('input').disabled=!paired||(!['idle','unknown','changed'].includes(state)&&!running)
+  const queue=state==='desktop'&&snapshot?.canQueue
+  const writable=queue||['idle','unknown','changed'].includes(state)
+  $('input').disabled=!paired||(!writable&&!running&&state!=='queued')
+  $('send').setAttribute('aria-label',queue?'排队发送':'发送')
   $('send').hidden=running;$('stop').hidden=!running
   $('stop').disabled=busy||!paired
-  $('send').disabled=busy||!paired||!['idle','unknown','changed'].includes(state)||!$('input').value.trim()
+  $('send').disabled=busy||!paired||!writable||!$('input').value.trim()
   original.disabled=busy||!paired
   $('new').disabled=busy||!paired
   $('deny').disabled=$('allow').disabled=busy||!paired
-  $('input').placeholder=running?'正在执行…':'给 Codex 发消息…'
+  $('input').placeholder=queue?'发送后排到当前任务之后…':state==='queued'?'等待电脑端接收…':running?'正在执行…':'给 Codex 发消息…'
 }
 function resize(){$('input').style.height='auto';$('input').style.height=Math.min(130,$('input').scrollHeight)+'px'}
 function renderChat(t,first=false){
@@ -90,7 +93,7 @@ function renderChat(t,first=false){
   const a=t.approval
   $('permission').hidden=!a
   if(a){$('permission').querySelector('b').textContent='请求批准'+a.kind;$('permission').querySelector('pre').textContent=a.detail}
-  let hint={desktop:'电脑端正在执行，完成后可在这里继续。',running:'Codex 正在处理…'}[t.state]||t.notice||(t.kind==='fork'?'当前是分叉，消息只发往这条分叉。':'')
+  let hint={desktop:t.canQueue?'电脑正在执行。现在发送会排队，审批请在电脑处理。':'电脑端正在执行，完成后可在这里继续。',running:'Codex 正在处理…'}[t.state]||t.notice||(t.kind==='fork'?'当前是分叉，消息只发往这条分叉。':'')
   $('hint').hidden=!hint||!!a;$('hint').textContent=hint||''
   updateInput()
   if(atEnd)requestAnimationFrame(()=>log.scrollTop=log.scrollHeight)
@@ -129,13 +132,13 @@ async function act(op,extra={}){
   if(busy||!current||!paired)return
   busy=true;updateInput();const id=current
   try{
-    await ask({op,id,...extra})
+    const result=await ask({op,id,...extra})
     if(op==='send'&&$('input').value.trim()===extra.text){$('input').value='';drafts.delete(id);resize()}
-    if(op==='send')renderChat({...snapshot,state:'running',items:[...snapshot.items,{role:'me',text:extra.text}]})
+    if(op==='send')renderChat({...snapshot,state:result.queued?'queued':'running',notice:result.queued?'已排队，等待电脑端接收。':'',items:[...snapshot.items,{role:'me',text:extra.text}]})
   }catch(e){toast(e.message)}
   finally{busy=false;updateInput();refresh()}
 }
-$('compose').onsubmit=e=>{e.preventDefault();if(!$('send').disabled)act('send',{text:$('input').value.trim()})}
+$('compose').onsubmit=e=>{e.preventDefault();if(!$('send').disabled)act('send',{text:$('input').value.trim(),queue:snapshot?.canQueue===true})}
 $('input').onkeydown=e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)&&!e.isComposing){e.preventDefault();$('compose').requestSubmit()}}
 $('stop').onclick=()=>act('stop')
 $('allow').onclick=()=>act('decide',{key:snapshot.approval.key,decision:'accept'})
@@ -309,6 +312,6 @@ async function connect(){
 $('retry').onclick=()=>{if(nextRead<Date.now()+62000)nextRead=0;connect()}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!userClosed){if(!paired)connect();else refresh()}})
 setInterval(()=>{tick++;if(record&&record.until*1000<=Date.now()){if(ws)ws.close();expired();return}if(!paired||document.hidden||busy)return
-  if(current&&['desktop','running','unknown'].includes(snapshot?.state)||tick%6===0)refresh()
+  if(current&&(['desktop','running','unknown','queued'].includes(snapshot?.state)||tick%2===0)||tick%6===0)refresh()
 },1800)
 prepare().catch(()=>gate('连接失败','请重新扫码或使用系统浏览器打开。',true))
