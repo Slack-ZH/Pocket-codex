@@ -2,12 +2,79 @@
 const $=id=>document.getElementById(id), encoder=new TextEncoder(),decoder=new TextDecoder()
 let paired=false, ws=null, current='', activeView='gate', snapshot=null, busy=false, reading=false, retryTimer, delay=1200,toastTimer, lastHash='', userClosed=false, tick=0
 const drafts=new Map()
+// Only animate navigation, never a status poll. Keep the composer out of transforms.
+let homeTop=0
+function enter(node,dx=0,dy=0){
+  if(!node.animate||matchMedia('(prefers-reduced-motion: reduce)').matches)return
+  node.getAnimations().forEach(a=>a.cancel())
+  node.animate([{opacity:.32,transform:'translate3d('+dx+'px,'+dy+'px,0)'},{opacity:1,transform:'none'}],
+    {duration:190,easing:'cubic-bezier(.2,.72,.2,1)'})
+}
 function show(name){
+  const prev=activeView
+  if(prev==='home'&&name==='chat')homeTop=$('home').scrollTop
+  if(name!=='chat'&&document.activeElement===$('input'))$('input').blur()
   activeView=name
   for(const id of ['gate','home','chat'])$(id).hidden=name!==id
   $('brand').hidden=name==='chat'
   $('back').hidden=$('title').hidden=name!=='chat'
+  if(name==='chat') { expandTools(false);enter($('log'),prev==='gate'?0:22);enter($('title'),10) }
+  else if(name!==prev){
+    if(name==='home'&&prev==='chat')$('home').scrollTop=homeTop
+    enter($(name),prev==='chat'?-17:0,prev==='gate'?6:0)
+  }
+  scheduleLayout()
 }
+
+// Use the visible viewport exactly once. Safari can pan it over the layout
+// viewport, while Android may already have resized the layout viewport.
+const vv=window.visualViewport, shell=$('shell'), composer=$('input'), messages=$('log')
+let layoutFrame=0,atBottom=true,baseline=0,baseWidth=0,keyboard=false
+function expandTools(open){
+  shell.classList.toggle('expanded',open)
+  $('moreTools').setAttribute('aria-expanded',String(open))
+  $('moreTools').setAttribute('aria-label',open?'收起工具栏':'展开工具栏')
+}
+$('moreTools').onpointerdown=e=>e.preventDefault()
+$('moreTools').onclick=()=>expandTools(!shell.classList.contains('expanded'))
+function scheduleLayout(){
+  if(!layoutFrame)layoutFrame=requestAnimationFrame(layout)
+}
+function layout(){
+  layoutFrame=0
+  const zoomed=vv&&Math.abs(vv.scale-1)>.03
+  if(zoomed)return
+  const height=Math.round(vv?.height||innerHeight), width=Math.round(vv?.width||innerWidth)
+  if(!height||!width)return
+  const focused=document.activeElement===composer
+  if(Math.abs(width-baseWidth)>48){baseline=0;baseWidth=width}
+  if(!focused&&!keyboard)baseline=height
+  baseline=Math.max(baseline,height,innerHeight)
+  const lost=baseline-height
+  const up=activeView==='chat'&&(focused||keyboard)&&lost>Math.min(110,baseline*.19)
+  const offset=Math.max(0,Math.round(vv?.offsetTop||0))
+  shell.style.setProperty('--visible',height+'px')
+  shell.style.setProperty('--pan',offset+'px')
+  if(up!==keyboard){
+    keyboard=up;shell.classList.toggle('typing',up);expandTools(false)
+  }
+  shell.classList.toggle('short',up&&height<325)
+  if(activeView==='chat'&&atBottom)messages.scrollTop=messages.scrollHeight
+}
+messages.addEventListener('scroll',()=>{
+  if(activeView==='chat')atBottom=messages.scrollHeight-messages.scrollTop-messages.clientHeight<=24
+},{passive:true})
+for(const event of ['resize','scroll'])vv?.addEventListener(event,scheduleLayout,{passive:true})
+window.addEventListener('resize',scheduleLayout)
+window.addEventListener('pageshow',scheduleLayout)
+for(const event of ['focus','blur'])composer.addEventListener(event,()=>{
+  scheduleLayout();setTimeout(scheduleLayout,100);setTimeout(scheduleLayout,360)
+  if(event==='blur')flushDraft()
+})
+if(window.ResizeObserver)new ResizeObserver(()=>{
+  if(atBottom&&activeView==='chat')messages.scrollTop=messages.scrollHeight
+}).observe(messages)
+scheduleLayout()
 function status(text,online=false){
   $('status').classList.toggle('online',online);$('status').lastElementChild.textContent=text
 }
@@ -29,7 +96,7 @@ function subtitle(t){
   return [labels[t.kind],t.folder,t.id?.slice(-6)].filter(Boolean).join(' · ')
 }
 function renderList(threads){
-  const frag=document.createDocumentFragment(),extra=document.createElement('details')
+  const top=$('home').scrollTop,frag=document.createDocumentFragment(),extra=document.createElement('details')
   extra.open=historyOpen
   extra.ontoggle=()=>{if(extra.isConnected)historyOpen=extra.open}
   const summary=el('summary','','')
@@ -44,7 +111,7 @@ function renderList(threads){
   }
   if(!threads.length)frag.append(el('p','empty','还没有对话，点右上角开始吧。'))
   if(count){summary.textContent='分叉与命令行（'+count+'）';frag.append(extra)}
-  $('list').replaceChildren(frag)
+  $('list').replaceChildren(frag);$('home').scrollTop=top
 }
 const original=el('button','original','回到原对话')
 original.hidden=true
@@ -52,13 +119,16 @@ $('chat').prepend(original)
 original.onclick=()=>{
   const target=snapshot?.originalId
   if(!target||busy||!paired)return
-  if(dirty.has(current)){clearTimeout(draftTimer);saveDraft(current,$('input').value)}
+  flushDraft()
   drafts.set(current,$('input').value)
   openChat(target)
 }
 // All transfers and draft edits use the authenticated, encrypted request channel.
 const picks=new Map(),prefs=new Map(),versions=new Map(),dirty=new Set(),conflicts=new Map()
 let enabled=false,draftTimer,draftWrites=Promise.resolve(),downloadURL='',pushAvailable=false
+const syncOn=id=>enabled&&!!id&&prefs.get(id)?.sync!==false
+let composing=false, draftPoll=false, draftEpoch=0
+const saving=new Set()
 const chosen=()=>picks.get(current)||[]
 const sizeLabel=n=>n>=1048576?(n/1048576).toFixed(1)+' MB':Math.ceil(n/1024)+' KB'
 function progress(text){$('progress').hidden=!text;$('progress').textContent=text}
@@ -100,49 +170,102 @@ async function transfer(id,files,keys){
   }
 }
 function sheet(title){
+  $('sheet').classList.remove('modelSheet')
   if(downloadURL){URL.revokeObjectURL(downloadURL);downloadURL=''}
   $('sheetTitle').textContent=title
   const body=$('sheetBody');body.replaceChildren()
   if(!$('sheet').open)$('sheet').showModal()
+  enter(body,0,6)
   return body
 }
 $('dismiss').onclick=()=>$('sheet').close()
-$('sheet').onclose=()=>{if(downloadURL)URL.revokeObjectURL(downloadURL);downloadURL='';$('sheetBody').replaceChildren()}
+$('sheet').onclose=()=>{if($('sheet').open)return;$('sheet').classList.remove('modelSheet');if(downloadURL)URL.revokeObjectURL(downloadURL);downloadURL='';$('sheetBody').replaceChildren()}
 const effortLabels={none:'关闭',minimal:'最少',low:'低',medium:'中',high:'高',xhigh:'很高',max:'最大',ultra:'超高',persistent:'持续'}
 function drawTools(t){
   $('tools').hidden=!enabled;$('pick').hidden=!enabled
   const p=prefs.get(current)
-  $('chooseModel').textContent=p?.model?(p.model+' · '+(effortLabels[p.effort]||'默认')):'跟随对话'
+  const chosenLabel=p?.model?((p.modelName||p.model)+' · '+(effortLabels[p.effort]||p.effort||'默认')):'模型 · 跟随对话'
+  if($('chooseModel').textContent!==chosenLabel||!$('chooseModel').firstElementChild){
+    $('chooseModel').replaceChildren(el('span','modelLabel',chosenLabel))
+    $('chooseModel').setAttribute('aria-label','切换模型，当前'+chosenLabel)
+  }
   $('chooseModel').classList.toggle('on',!!p?.model)
   $('outputs').hidden=!t.files?.length;$('outputs').textContent='文件 '+(t.files?.length||0)
   $('stopPC').hidden=!t.sharedTurn
-  $('draftToggle').classList.toggle('on',!!p?.sync)
-  $('draftToggle').textContent=p?.sync?'草稿同步中':'同步草稿'
+  $('moreTools').hidden=!enabled
+  const on=syncOn(current)
+  $('draftToggle').classList.toggle('on',on)
+  $('draftToggle').setAttribute('aria-pressed',String(on))
+  $('draftToggle').textContent=on?'自动同步':'同步已关'
   $('conflict').hidden=!conflicts.has(current)
 }
+let sheetRequest=0
 $('chooseModel').onclick=async()=>{
-  const body=sheet('模型与推理强度'),id=current
-  body.append(el('p','','正在查询电脑端可用模型…'))
+  const body=sheet('选择模型'),id=current,request=++sheetRequest
+  const wait=el('p','','正在获取可用模型…')
+  body.append(wait);$('sheet').classList.add('modelSheet')
+  const active=()=>id===current&&request===sheetRequest&&$('sheet').open&&body.contains(wait)
+  const old=prefs.get(id)||{}
+  const rows=el('div','modelList',''),options=el('div','efforts','')
+  rows.setAttribute('role','group');rows.setAttribute('aria-label','模型')
+  options.setAttribute('role','group');options.setAttribute('aria-label','推理强度')
+  const label=el('b','effortTitle','推理强度')
+  const note=el('p','modelNote',''),apply=el('button','solid','应用到此对话')
+  const follow={id:'',name:'跟随对话',efforts:[]}
+  let selected=follow,effort=''
+  function syncButtons(){
+    for(const row of rows.children)row.setAttribute('aria-pressed',String(row.dataset.model===selected.id))
+    for(const chip of options.children)chip.setAttribute('aria-pressed',String(chip.dataset.effort===effort))
+  }
+  function choose(m){
+    selected=m
+    const values=[...new Set(m.efforts||[])]
+    effort=m.id===old.model&&values.includes(old.effort)?old.effort:''
+    options.replaceChildren()
+    label.hidden=options.hidden=!values.length
+    if(values.length)for(const v of ['',...values]){
+      const chip=el('button','effortChip',v?(effortLabels[v]||v):'默认')
+      chip.dataset.effort=v
+      chip.onclick=()=>{effort=v;syncButtons()}
+      options.append(chip)
+    }
+    note.textContent=!m.id?'沿用这条对话的模型和推理强度。':
+      snapshot?.canQueue?'当前电脑任务正在执行，排队时需选择「跟随对话」。':'手机直接发起时生效，排队请选「跟随对话」。'
+    syncButtons()
+  }
+  function add(m){
+    const row=el('button','modelRow','')
+    row.dataset.model=m.id
+    const name=el('span','modelName',m.name||m.id)
+    const mark=el('span','modelMark','')
+    mark.setAttribute('aria-hidden','true')
+    row.append(name)
+    if(m.id&&m.image===false)row.append(el('small','','仅文本'))
+    row.append(mark);row.onclick=()=>choose(m)
+    rows.append(row)
+  }
+  apply.onclick=()=>{
+    if(id!==current||!$('sheet').open)return
+    prefs.set(id,{...prefs.get(id),model:selected.id,modelName:selected.name||selected.id,effort})
+    drawTools(snapshot);$('sheet').close()
+  }
   try{
     const {models}=await ask({op:'models'})
-    if(!models?.length)throw Error('电脑端暂未返回可用模型。')
-    if(id!==current||!$('sheet').open)return
-    const old=prefs.get(id)||{},m=el('select','',''),e=el('select','','')
-    m.id='modelSelect';e.id='effortSelect'
-    m.add(new Option('跟随对话',''))
-    for(const x of models)m.add(new Option(x.name||x.id,x.id))
-    m.value=models.some(x=>x.id===old.model)?old.model:''
-    m.onchange=()=>{
-      e.replaceChildren(new Option('默认',''));e.disabled=!m.value
-      for(const v of models.find(x=>x.id===m.value)?.efforts||[])e.add(new Option(effortLabels[v]||v,v))
-      if(old.model===m.value&&old.effort)e.value=old.effort
-    }
-    m.onchange()
-    const save=el('button','solid','应用到此对话')
-    save.onclick=()=>{prefs.set(id,{...old,model:m.value,effort:e.value});drawTools(snapshot);$('sheet').close()}
-    const a=el('label','','模型'),b=el('label','','推理强度');a.htmlFor=m.id;b.htmlFor=e.id
-    body.replaceChildren(a,m,b,e,el('p','','仅影响手机直接启动的任务。电脑原对话排队时请选“跟随对话”。'),save)
-  }catch(e){body.textContent=e.message}
+    if(!active())return
+    add(follow)
+    for(const m of models||[])add(m)
+    choose(models?.find(m=>m.id===old.model)||follow)
+    if(!models?.length)note.textContent='电脑暂未返回模型，可以继续跟随原对话。'
+    body.replaceChildren(rows,label,options,note,apply)
+    requestAnimationFrame(()=>{
+      const row=rows.querySelector('[aria-pressed="true"]')
+      if(row&&row.offsetTop+row.offsetHeight>rows.clientHeight)rows.scrollTop=Math.max(0,row.offsetTop-(rows.clientHeight-row.offsetHeight)/2)
+    })
+  }catch(e){
+    if(!active())return
+    add(follow);choose(follow);note.textContent=e.message+' 仍可选择跟随对话。'
+    body.replaceChildren(rows,note,apply)
+  }
 }
 $('outputs').onclick=()=>{
   const body=sheet('对话文件')
@@ -184,46 +307,90 @@ async function preview(file,id){
 $('stopPC').onclick=()=>{if(snapshot?.sharedTurn&&confirm('确定停止电脑端正在执行的这轮任务？'))act('stopDesktop',{turn:snapshot.sharedTurn})}
 
 function syncView(t){
-  if(!t.draft||!prefs.get(t.id)?.sync||t.id!==current)return
-  const id=t.id,d=t.draft,known=versions.get(id)
-  if(known===d.rev)return
-  if(dirty.has(id)&&d.text!==$('input').value){conflicts.set(id,d);$('conflict').hidden=false;return}
-  versions.set(id,d.rev);$('input').value=d.text;drafts.set(id,d.text);resize()
+  const id=t.id,d=t.draft
+  if(!d||!syncOn(id)||id!==current||saving.has(id)||composing)return
+  if(versions.get(id)===d.rev)return
+  // A fresh desktop process has no copy yet. Keep a nonempty phone draft.
+  if(!d.rev&&composer.value&&versions.get(id)){
+    versions.set(id,0);dirty.add(id);saveDraft(id,composer.value);return
+  }
+  if(dirty.has(id)&&d.text!==composer.value){
+    conflicts.set(id,d);$('conflict').hidden=false;return
+  }
+  conflicts.delete(id);dirty.delete(id);versions.set(id,d.rev)
+  if(composer.value!==d.text){composer.value=d.text;resize()}
+  drafts.set(id,d.text)
 }
 function saveDraft(id,value){
-  if(!prefs.get(id)?.sync||conflicts.has(id))return draftWrites
+  if(!syncOn(id)||conflicts.has(id))return draftWrites
   dirty.add(id)
   draftWrites=draftWrites.then(async()=>{
-    if(!paired||conflicts.has(id)||!prefs.get(id)?.sync)return
-    const res=await ask({op:'draft',id,text:value,rev:versions.get(id)??0})
-    if(res.conflict){conflicts.set(id,res);if(current===id)$('conflict').hidden=false;return}
-    versions.set(id,res.rev)
-    if((current===id?$('input').value:drafts.get(id))===value)dirty.delete(id)
-  }).catch(()=>toast('草稿同步中断，手机内容已保留。'))
+    if(!paired||conflicts.has(id)||!syncOn(id)||!dirty.has(id)||(id===current&&composing))return
+    if(drafts.get(id)!==value)return
+    saving.add(id);draftEpoch++
+    try{
+      const res=await ask({op:'draft',id,text:value,rev:versions.get(id)??0})
+      if(!syncOn(id))return
+      if(res.conflict&&res.text!==value){
+        conflicts.set(id,res);if(current===id)$('conflict').hidden=false;return
+      }
+      versions.set(id,res.rev)
+      if(drafts.get(id)===value)dirty.delete(id)
+    }finally{saving.delete(id);draftEpoch++}
+  }).catch(()=>{if(paired)toast('草稿暂未同步，已保留手机文字。')})
+  return draftWrites
+}
+function flushDraft(){
+  clearTimeout(draftTimer);draftTimer=null
+  if(current&&!composing&&dirty.has(current))return saveDraft(current,composer.value)
   return draftWrites
 }
 function textChanged(){
   resize();updateInput()
-  const id=current,v=$('input').value;drafts.set(id,v)
-  if(!prefs.get(id)?.sync)return
-  dirty.add(id);clearTimeout(draftTimer);draftTimer=setTimeout(()=>saveDraft(id,v),450)
+  const id=current,v=composer.value
+  if(!id)return
+  drafts.set(id,v)
+  if(!syncOn(id))return
+  dirty.add(id);clearTimeout(draftTimer)
+  if(!composing)draftTimer=setTimeout(()=>{draftTimer=null;saveDraft(id,v)},300)
 }
+composer.addEventListener('compositionstart',()=>{composing=true;clearTimeout(draftTimer)})
+composer.addEventListener('compositionend',()=>{composing=false;textChanged()})
+document.addEventListener('visibilitychange',()=>{if(document.hidden)flushDraft()})
+window.addEventListener('pagehide',flushDraft)
+async function checkDraft(){
+  const id=current,epoch=draftEpoch
+  if(!syncOn(id)||!paired||busy||document.hidden||composing||reading||draftPoll||saving.has(id))return
+  if(dirty.has(id)){if(!conflicts.has(id)&&!draftTimer)await flushDraft();return}
+  draftPoll=true
+  try{
+    const d=await ask({op:'draft',id})
+    if(current===id&&!busy&&epoch===draftEpoch&&versions.get(id)!==d.rev){syncView({id,draft:d});updateInput()}
+  }catch{}finally{draftPoll=false}
+}
+setInterval(checkDraft,1100)
 $('draftToggle').onclick=async()=>{
-  const id=current,p=prefs.get(id)||{}
-  if(!p.sync&&!confirm('与电脑上的 Pocket Codex 草稿窗口同步此对话的文字？草稿保留在当前程序内存中，附件不会同步。'))return
-  if(p.sync){
-    clearTimeout(draftTimer);await draftWrites
-    try{await ask({op:'draftOff',id,rev:versions.get(id)??0})}
-    catch(e){toast(e.message);return}
-  }
-  prefs.set(id,{...p,sync:!p.sync});conflicts.delete(id);dirty.delete(id)
-  clearTimeout(draftTimer);versions.delete(id)
-  if(!p.sync){
-    if($('input').value)dirty.add(id)
-    if(snapshot.draft?.text)syncView(snapshot)
-    else{versions.set(id,snapshot.draft?.rev??0);await saveDraft(id,$('input').value)}
-  }
-  drawTools(snapshot);updateInput()
+  const id=current,p=prefs.get(id)||{},on=syncOn(id)
+  if(!id||busy||!paired)return
+  busy=true;updateInput();draftEpoch++
+  try{
+    await flushDraft()
+    if(on){
+      if(conflicts.has(id))throw Error('请先选择要保留的草稿。')
+      await ask({op:'draftOff',id,rev:versions.get(id)??0})
+      prefs.set(id,{...p,sync:false});versions.delete(id);dirty.delete(id)
+      toast('已暂停此对话的自动同步，手机文字保留。')
+    }else{
+      const d=await ask({op:'draft',id})
+      prefs.set(id,{...p,sync:true})
+      if(composer.value&&composer.value!==d.text){
+        dirty.add(id)
+        if(d.text)syncView({id,draft:d})
+        else{versions.set(id,d.rev);await saveDraft(id,composer.value)}
+      }else syncView({id,draft:d})
+    }
+  }catch(e){toast(e.message)}
+  finally{busy=false;draftEpoch++;drawTools(snapshot);updateInput()}
 }
 $('keepLocal').onclick=()=>{
   versions.set(current,conflicts.get(current).rev);conflicts.delete(current);drawTools(snapshot);saveDraft(current,$('input').value)
@@ -254,8 +421,8 @@ function renderChat(t,first=false){
   snapshot=t;syncView(t);drawTools(t);if(first)drawFiles();const log=$('log')
   $('title').firstElementChild.textContent=t.title;$('title').lastElementChild.textContent=subtitle(t)
   original.hidden=!t.originalId
-  const atEnd=first||log.scrollHeight-log.scrollTop-log.clientHeight<80
-  let hash=JSON.stringify(t.items)
+  if(first)atBottom=true
+  const previousHash=lastHash,hash=JSON.stringify(t.items)
   if(first||hash!==lastHash){
     lastHash=hash
     const frag=document.createDocumentFragment()
@@ -276,7 +443,7 @@ function renderChat(t,first=false){
   let hint={desktop:t.sharedTurn?'已连接电脑任务，可排队发送下一条。':t.canQueue?'电脑正在执行。现在发送会排队，审批请在电脑处理。':'电脑端正在执行，完成后可在这里继续。',running:'Codex 正在处理…'}[t.state]||t.notice||(t.kind==='fork'?'当前是分叉，消息只发往这条分叉。':'')
   $('hint').hidden=!hint||!!a;$('hint').textContent=hint||''
   updateInput()
-  if(atEnd)requestAnimationFrame(()=>log.scrollTop=log.scrollHeight)
+  if(atBottom&&(first||hash!==previousHash))log.scrollTop=log.scrollHeight
 }
 let ask=async()=>{throw Error('尚未连接')}
 async function refresh(){
@@ -285,7 +452,8 @@ async function refresh(){
   const id=current
   try{
     if(id){
-      const t=await ask({op:'read',id})
+      const epoch=draftEpoch,t=await ask({op:'read',id})
+      if(epoch!==draftEpoch)delete t.draft
       if(id===current&&!busy)renderChat(t)
     }else{
       const r=await ask({op:'list'})
@@ -299,12 +467,15 @@ async function openChat(id){
   try{
     const t=await ask(id?{op:'read',id}:{op:'new'})
     if(id&&id!==t.id)throw Error('会话编号不匹配，请回到列表重试。')
-    current=t.id;show('chat');$('input').value=drafts.get(current)||'';resize();renderChat(t,true)
+    current=t.id;draftEpoch++;composing=false;show('chat');$('input').value=drafts.get(current)||'';resize();renderChat(t,true)
+    if(syncOn(current)&&!t.draft?.rev&&!conflicts.has(current)){
+      versions.set(current,0);drafts.set(current,composer.value);saveDraft(current,composer.value)
+    }
   }catch(e){toast(e.message)}finally{busy=false;updateInput()}
 }
 $('back').onclick=()=>{
   if(busy)return
-  if(dirty.has(current)){clearTimeout(draftTimer);saveDraft(current,$('input').value)}
+  flushDraft()
   drafts.set(current,$('input').value);current='';snapshot=null;show('home');refresh()
 }
 $('new').onclick=()=>openChat('')
@@ -314,11 +485,12 @@ async function act(op,extra={}){
   busy=true;updateInput();const id=current,keys=[],files=chosen(),pref=prefs.get(id)||{}
   try{
     if(op==='send'){
-      clearTimeout(draftTimer)
-      if(pref.sync){
+      draftEpoch++;clearTimeout(draftTimer)
+      if(syncOn(id)){
         if(dirty.has(id))await saveDraft(id,$('input').value)
         await draftWrites
         if(conflicts.has(id))throw Error('请先选择要保留的草稿。')
+        if(dirty.has(id))throw Error('草稿暂未同步，请稍后重试。')
         extra.draftRev=versions.get(id)??0
       }
       if(files.length){await transfer(id,files,keys);extra.attachments=keys}
@@ -328,8 +500,10 @@ async function act(op,extra={}){
     if(op==='send'){
       picks.delete(id);drawFiles()
       if(result.draft&&!result.draft.conflict)versions.set(id,result.draft.rev)
+      draftEpoch++;atBottom=true
     }
     if(op==='send'&&$('input').value.trim()===extra.text){$('input').value='';drafts.delete(id);resize()}
+    if(op==='send'&&result.draft?.conflict){syncView({id,draft:result.draft});toast('消息已发送。电脑同时修改了草稿，新内容已保留。')}
     if(op==='send')renderChat({...snapshot,state:result.queued?'queued':'running',notice:result.queued?'已排队，等待电脑端接收。':'',draft:undefined,items:[...snapshot.items,{role:'me',text:[extra.text,...files.map(f=>f.name)].filter(Boolean).join('\n')}]})
   }catch(e){
     toast(e.message)
@@ -337,7 +511,7 @@ async function act(op,extra={}){
   }
   finally{busy=false;progress('');drawFiles();updateInput();refresh()}
 }
-$('compose').onsubmit=e=>{e.preventDefault();if(!$('send').disabled)act('send',{text:$('input').value.trim(),queue:snapshot?.canQueue===true})}
+$('compose').onsubmit=e=>{e.preventDefault();if(!composing&&!$('send').disabled)act('send',{text:$('input').value.trim(),queue:snapshot?.canQueue===true})}
 $('input').onkeydown=e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)&&!e.isComposing){e.preventDefault();$('compose').requestSubmit()}}
 $('stop').onclick=()=>act('stop')
 $('allow').onclick=()=>act('decide',{key:snapshot.approval.key,decision:'accept'})
@@ -509,7 +683,7 @@ async function connect(){
         if(socket!==ws||socket.readyState!==1)return
         if(info.issued)await remember(info)
         if(socket!==ws||socket.readyState!==1)return
-        if(info.pushError)toast('上次任务通知发送失败，请检查网络或重新订阅。');enabled=info.features===32;pushAvailable=!!info.push
+        if(info.pushError)toast('上次任务通知发送失败，请检查网络或重新订阅。');enabled=info.features>=32;pushAvailable=!!info.push
         $('pushToggle').hidden=!pushAvailable
         $('pushToggle').classList.toggle('on',!!info.subscribed)
         $('pushToggle').textContent=info.subscribed?'任务通知已开启':'开启任务通知'
