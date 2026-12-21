@@ -1,20 +1,12 @@
 'use strict';
 const $=id=>document.getElementById(id), encoder=new TextEncoder(),decoder=new TextDecoder()
 let paired=false, ws=null, current='', activeView='gate', snapshot=null, busy=false, reading=false, retryTimer, delay=1200,toastTimer, lastHash='', userClosed=false, tick=0
-const paletteKey='pocket-codex-palette-v46'
 const paletteNames={white:'云白',blue:'蓝白',green:'原版墨绿'}
 function setPalette(choice){
-  const name=choice==='green'||choice==='blue'?choice:'white'
-  document.documentElement.dataset.palette=name
-  document.querySelector('meta[name="theme-color"][media*="dark"]').content=name==='white'?'#ffffff':name==='green'?'#121b18':'#101c30'
+  const name=paintPalette(choice)
   $('palette').setAttribute('aria-label','配色设置，当前为'+paletteNames[name])
   for(const b of document.querySelectorAll('.paletteOption'))b.setAttribute('aria-pressed',String(b.dataset.choice===name))
 }
-let savedPalette
-try{
-  savedPalette=localStorage.getItem(paletteKey)
-  if(!savedPalette&&localStorage.getItem('pocket-codex-palette')==='green')savedPalette='green'
-}catch{}
 setPalette(savedPalette)
 window.addEventListener('storage',e=>{if(e.key===paletteKey)setPalette(e.newValue)})
 $('palette').onclick=()=>{
@@ -126,8 +118,10 @@ function layout(){
   baseline=Math.max(baseline,height,innerHeight)
   const lost=baseline-height
   const up=activeView==='chat'&&(focused||keyboard)&&lost>Math.min(110,baseline*.19)
-  // Safari can report transient overshoot as the keyboard slides in.
-  const offset=Math.max(0,Math.min(Math.round(vv?.offsetTop||0),Math.max(0,innerHeight-height)))
+  // Some keyboards shrink innerHeight before Safari finishes panning.
+  // Bound the pan by the pre-keyboard height, not the already resized one.
+  const panLimit=Math.max(0,(up?baseline:innerHeight)-height)
+  const offset=Math.max(0,Math.min(Math.round(vv?.offsetTop||0),panLimit))
   const keepReading=activeView==='chat'&&!atBottom&&openingId===null
   const top=keepReading?messages.scrollTop:0
   shell.style.setProperty('--visible',height+'px')
@@ -147,11 +141,45 @@ messages.addEventListener('scroll',()=>{
 },{passive:true})
 for(const event of ['resize','scroll'])vv?.addEventListener(event,scheduleLayout,{passive:true})
 window.addEventListener('resize',scheduleLayout)
+window.addEventListener('scroll',scheduleLayout,{passive:true})
 window.addEventListener('pageshow',scheduleLayout)
+vv?.addEventListener('scrollend',scheduleLayout,{passive:true})
+// During keyboard animation the visual viewport can settle without a final
+// resize event. Only remeasure while focus is changing, never scroll the log.
+let settleFrame=0
+function settleComposer(){
+  cancelAnimationFrame(settleFrame)
+  const until=performance.now()+800
+  let last=''
+  function check(){
+    const size=[vv?.height,vv?.offsetTop,innerHeight,innerWidth].join('/')
+    if(size!==last){last=size;scheduleLayout()}
+    if(performance.now()<until&&activeView==='chat')settleFrame=requestAnimationFrame(check)
+  }
+  check()
+}
 for(const event of ['focus','blur'])composer.addEventListener(event,()=>{
-  scheduleLayout();setTimeout(scheduleLayout,100);setTimeout(scheduleLayout,360)
+  settleComposer()
   if(event==='blur')flushDraft()
 })
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)settleComposer()})
+// Focus an empty field from the tap itself. Let native editing handle existing
+// drafts, selection, long presses, drags and multi-touch without interception.
+let inputTap=null
+composer.addEventListener('touchstart',e=>{
+  inputTap=e.touches.length===1&&!composer.value&&document.activeElement!==composer?
+    {point:e.touches[0],start:performance.now()}:null
+},{passive:true})
+composer.addEventListener('touchcancel',()=>{inputTap=null},{passive:true})
+composer.addEventListener('touchend',e=>{
+  const tap=inputTap,p=e.changedTouches[0]
+  inputTap=null
+  if(!tap||!p||e.touches.length||p.identifier!==tap.point.identifier||performance.now()-tap.start>350||
+     Math.hypot(p.clientX-tap.point.clientX,p.clientY-tap.point.clientY)>8||composer.value||composer.disabled||
+     document.activeElement===composer||activeView!=='chat'||!e.cancelable)return
+  composer.focus({preventScroll:true})
+  if(document.activeElement===composer)e.preventDefault()
+},{passive:false})
 if(window.ResizeObserver)new ResizeObserver(entries=>{
   const height=Math.round(entries[0].target.getBoundingClientRect().height)
   if(height>0)$('chat').style.setProperty('--composer-height',height+'px')
