@@ -354,6 +354,36 @@ function sheet(title){
 function dismissSheet(){
   if($('sheet').open)$('sheet').close()
 }
+let sheetDrag=null
+$('sheet').addEventListener('touchstart',e=>{
+  if(!$('sheet').classList.contains('modelSheet')||e.touches.length!==1)return
+  const p=e.touches[0],r=$('sheet').getBoundingClientRect()
+  if(p.clientY<r.top||$('sheet').scrollTop>0)return
+  sheetDrag={id:p.identifier,y:p.clientY,dy:0,moved:false}
+},{passive:true})
+$('sheet').addEventListener('touchmove',e=>{
+  const g=sheetDrag
+  if(!g||e.touches.length!==1||e.touches[0].identifier!==g.id)return
+  const dy=e.touches[0].clientY-g.y
+  if(!g.moved){
+    if(Math.abs(dy)<8)return
+    if(dy<=0){sheetDrag=null;return}
+    g.moved=true
+    $('sheet').classList.add('dragging')
+  }
+  if(e.cancelable)e.preventDefault()
+  g.dy=Math.max(0,dy)
+  $('sheet').style.transform='translate3d(0,'+g.dy+'px,0)'
+},{passive:false})
+$('sheet').addEventListener('touchend',e=>{
+  const g=sheetDrag;sheetDrag=null
+  if(!g||!g.moved)return
+  const commit=g.dy>=Math.min(110,innerHeight*.16)
+  $('sheet').classList.remove('dragging')
+  if(commit){$('sheet').style.transform='translate3d(0,100%,0)';setTimeout(()=>{$('sheet').style.transform='';dismissSheet()},160)}
+  else{$('sheet').style.transform='';}
+},{passive:true})
+$('sheet').addEventListener('touchcancel',()=>{sheetDrag=null;$('sheet').classList.remove('dragging');$('sheet').style.transform=''}, {passive:true})
 $('dismiss').onclick=dismissSheet
 $('sheet').addEventListener('click',e=>{
   if(e.target!==$('sheet'))return
