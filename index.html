@@ -5,7 +5,7 @@
 <meta name="robots" content="noindex,nofollow">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-visual">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#121b18" media="(prefers-color-scheme: dark)"><meta name="referrer" content="no-referrer"><title>Pocket Codex</title>
-<link rel="manifest" href="./manifest.webmanifest"><link rel="icon" href="data:,"><link rel="stylesheet" href="style.css?v=38"><script defer src="app.js?v=38"></script>
+<link rel="manifest" href="./manifest.webmanifest"><link rel="icon" href="data:,"><link rel="stylesheet" href="style.css?v=39"><script defer src="app.js?v=39"></script>
 </head>
 <body>
 <main id="shell" data-view="gate">
@@ -41,12 +41,6 @@
 <div id="bottom">
 <div id="permission" hidden><b></b><pre></pre><div class="row"><button id="deny">拒绝</button><button id="allow" class="solid">允许这次</button></div></div>
 <div id="hint" hidden></div>
-<div id="tools" hidden>
-<button type="button" id="chooseModel">跟随对话</button>
-<button type="button" id="outputs" hidden>文件</button>
-<button type="button" id="draftToggle" aria-pressed="true">自动同步</button>
-<button type="button" id="stopPC" hidden>停止电脑任务</button>
-</div>
 <div id="attachments" hidden></div><div id="progress" role="status" hidden></div>
 <div id="conflict" hidden>电脑草稿有更新。<button id="keepLocal">保留手机</button><button id="useRemote">使用电脑</button></div>
 <input id="picker" type="file" multiple hidden>
@@ -55,7 +49,16 @@
 <span id="pendingLabel">排队中</span><span id="pendingText"></span>
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
 </button>
-<form id="compose"><button type="button" id="moreTools" aria-label="展开工具栏" aria-controls="tools" aria-expanded="false" hidden><svg viewBox="0 0 24 24"><path d="M5 12h.1M12 12h.1M19 12h.1" stroke-width="3.4"/></svg></button><button type="button" id="pick" aria-label="添加图片或文件" hidden><svg viewBox="0 0 24 24"><path d="M19 12.5 10.5 21a6 6 0 0 1-8-9L13 2.8a4 4 0 0 1 5.7 5.6l-9.1 9.1a2 2 0 0 1-2.8-2.8l8.6-8.6"/></svg></button><textarea id="input" rows="1" aria-label="发送给 Codex" placeholder="给 Codex 发消息…" maxlength="12000"></textarea>
+<form id="compose">
+<button type="button" id="moreTools" aria-label="展开工具栏" aria-controls="tools" aria-expanded="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg></button>
+<button type="button" id="modelBadge" aria-label="切换模型" aria-haspopup="dialog" hidden><span>跟随对话</span></button>
+<div id="tools" role="group" aria-label="对话工具" hidden>
+<button type="button" id="chooseModel" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 10 5-10 5L2 8l10-5Zm-10 9 10 5 10-5M2 16l10 5 10-5"/></svg>模型</button>
+<button type="button" id="pick" aria-label="添加图片或文件"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12.5 10.5 21a6 6 0 0 1-8-9L13 2.8a4 4 0 0 1 5.7 5.6l-9.1 9.1a2 2 0 0 1-2.8-2.8l8.6-8.6"/></svg>附件</button>
+<button type="button" id="outputs" aria-haspopup="dialog" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h4l3 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>文件</button>
+<button type="button" id="stopPC" aria-label="停止电脑任务" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="3"/></svg>停止</button>
+</div>
+<textarea id="input" rows="1" aria-label="发送给 Codex" placeholder="给 Codex 发消息…" maxlength="12000"></textarea>
 <button type="submit" aria-label="发送" id="send" disabled><svg viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button>
 <button type="button" aria-label="停止任务" id="stop" hidden><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></svg></button>
 </form></div></section>

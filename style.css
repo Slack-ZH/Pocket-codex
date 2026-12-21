@@ -29,12 +29,10 @@ textarea{resize:none;max-height:130px;outline:0;min-width:0;flex:1;padding:6px 0
 #list details{margin-top:20px}#list summary{cursor:pointer;padding:12px 0;color:var(--dim);font-size:14px}
 .original{flex:none;align-self:center;background:var(--light);color:var(--green);margin:10px 0 0;font-weight:600;border-radius:22px;font-size:14px;padding:10px 20px}
 
-#tools,#attachments,#conflict{display:flex;gap:7px;align-items:center;overflow-x:auto;margin:0 0 8px;scrollbar-width:none;padding-block:2px}
-#tools button,#attachments button,#conflict button,#pushToggle{flex:none;border-radius:20px;padding:7px 11px;background:#edf2ef;color:#486058;font-size:13px;max-width:75vw;white-space:nowrap}
-#tools button.on,#pushToggle.on,#attachments button{background:var(--light);color:var(--green)}
-#tools #stopPC{color:#9b3427;background:#fff0e9}
+#attachments,#conflict{display:flex;gap:7px;align-items:center;overflow-x:auto;margin:0 0 8px;scrollbar-width:none;padding-block:2px}
+#attachments button,#conflict button,#pushToggle{flex:none;border-radius:20px;padding:7px 11px;background:#edf2ef;color:#486058;font-size:13px;max-width:75vw;white-space:nowrap}
+#pushToggle.on,#attachments button{background:var(--light);color:var(--green)}
 #attachments button span,.fileName{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
-#pick{height:36px;width:32px;flex:none;color:var(--green)}
 #progress,#conflict{font-size:13px;color:var(--green);margin:5px 4px 10px}
 #sheet{width:min(92vw,540px);max-height:82dvh;overflow:auto;border:0;border-radius:24px;padding:20px;background:white;color:var(--ink);box-shadow:0 14px 56px #102b2322}
 #sheet::backdrop{background:#11291f66}
@@ -49,7 +47,7 @@ textarea{resize:none;max-height:130px;outline:0;min-width:0;flex:1;padding:6px 0
 #sheetBody small{color:var(--dim);flex:none}
 #pushToggle{margin:14px 0 0}
 #toast{pointer-events:none}
-@media(max-width:390px){#tools button{font-size:12px;padding:7px 9px}#compose{gap:5px;padding-left:10px}#bottom{padding-inline:10px}}
+@media(max-width:390px){#compose{gap:5px;padding-left:10px}#bottom{padding-inline:10px}}
 
 /* One fixed app surface, one scrollable conversation. The browser owns zoom. */
 html,body{width:100%;height:100%;overflow:hidden;overscroll-behavior:none}
@@ -61,10 +59,7 @@ html,body{width:100%;height:100%;overflow:hidden;overscroll-behavior:none}
 #compose{position:sticky;bottom:0;transition:border-color .15s,box-shadow .15s}
 #compose:focus-within{box-shadow:0 0 0 3px #08694f0c}
 #input{font-size:16px;overflow-y:auto;overscroll-behavior:contain}
-#moreTools{display:none;color:var(--green);width:33px;height:38px;flex:none}
-#moreTools path{stroke-width:3.5}
-#tools button,#attachments button{min-height:36px;overflow:hidden;text-overflow:ellipsis}
-#draftToggle.on::before{content:"";width:6px;height:6px;border-radius:50%;background:#16865e}
+#attachments button{min-height:36px;overflow:hidden;text-overflow:ellipsis}
 #permission pre{max-height:min(20vh,120px)}
 #sheet{max-height:min(82dvh,calc(var(--visible,100dvh) - 26px));overscroll-behavior:contain}
 #sheet[open]{animation:sheetIn .19s cubic-bezier(.2,.72,.2,1)}
@@ -80,10 +75,10 @@ html,body{width:100%;height:100%;overflow:hidden;overscroll-behavior:none}
   .msg{margin-bottom:17px;line-height:1.65}
   #bottom{padding:5px 11px calc(8px + env(safe-area-inset-bottom))}
   #compose{gap:5px;padding:6px 7px 6px 9px;align-items:flex-end}
-  #pick,#send,#stop{min-width:38px;height:38px}
+  #send,#stop{min-width:38px;height:38px}
   #input{padding:7px 0}
-  #tools,#attachments{margin-bottom:5px;gap:6px}
-  #tools button{max-width:52vw}
+  #attachments{margin-bottom:5px;gap:6px}
+
   #sheet{width:min(96vw,520px);padding:16px;border-radius:20px}
   .original{padding:6px 14px;margin:6px 0 0}
   #hint{margin:1px 4px 6px;font-size:12px}
@@ -96,9 +91,6 @@ html,body{width:100%;height:100%;overflow:hidden;overscroll-behavior:none}
 .typing #bottom{padding:3px 9px 5px;max-height:62%}
 .typing #compose{padding:4px 5px 4px 6px;gap:2px}
 .typing #input{max-height:clamp(38px,calc(var(--visible)*.22),86px)}
-.typing #moreTools{display:inline-flex}
-.typing:not(.expanded) #tools{display:none}
-.typing.expanded #tools{animation:fadeIn .12s ease-out}
 .typing #log{padding-block:9px 1px}
 .typing .msg:last-child{margin-bottom:9px}
 .typing #permission{padding:8px;margin:0 0 4px}
@@ -112,12 +104,10 @@ html,body{width:100%;height:100%;overflow:hidden;overscroll-behavior:none}
 .short #bottom{max-height:72%}
 .short .original{margin:1px auto;padding:2px 10px}
 .short #input{max-height:48px}
-@media(max-width:350px){#tools button{font-size:12px;padding-inline:8px}#title b{font-size:14px}#status{font-size:11px}#home h1{font-size:21px}}
-@media(prefers-reduced-motion:reduce){*,*::before,*::after,#sheet[open],#sheet[open]::backdrop,#toast:not([hidden]),.typing.expanded #tools{animation:none!important;transition:none!important}}
+@media(max-width:350px){#title b{font-size:14px}#status{font-size:11px}#home h1{font-size:21px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after,#sheet[open],#sheet[open]::backdrop,#toast:not([hidden]){animation:none!important;transition:none!important}}
 
 /* Mobile model picker */
-#chooseModel::after{content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1.6px 1.6px 0;transform:translateY(-2px) rotate(45deg);margin:0 3px;flex:none}
-#chooseModel .modelLabel{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #sheet.modelSheet{padding:19px 19px max(19px,env(safe-area-inset-bottom));max-height:min(90dvh,calc(var(--visible,100dvh) - 12px));overscroll-behavior:contain}
 .modelSheet #sheetTitle{font-size:19px;letter-spacing:-.3px}
 .modelList{position:relative;overflow:auto;max-height:clamp(125px,35dvh,326px);margin-top:12px;overscroll-behavior:contain;scrollbar-width:thin}
@@ -254,16 +244,15 @@ button:active{opacity:.8}
 .bot+.bot{margin-top:-7px}
 pre{background:var(--code);color:var(--ink);font-size:14px;tab-size:2}
 #bottom{background:var(--surface);border-top:1px solid var(--muted);padding:5px 12px calc(10px + env(safe-area-inset-bottom))}
-#tools,#attachments{padding:0;margin-bottom:5px;gap:5px}
-#tools button,#attachments button,#conflict button{min-height:44px;font-size:13px;padding:6px 11px;background:var(--wash);color:var(--dim);border-radius:14px}
-#tools button.on,#attachments button{background:var(--light);color:var(--green)}
-#tools #draftToggle{margin-left:auto}
-#tools button{flex-shrink:0;max-width:54vw}
+#attachments{padding:0;margin-bottom:5px;gap:5px}
+#attachments button,#conflict button{min-height:44px;font-size:13px;padding:6px 11px;background:var(--wash);color:var(--dim);border-radius:14px}
+#attachments button{background:var(--light);color:var(--green)}
+
 #compose{background:var(--surface);border:1px solid #cfdad4;border-radius:24px;padding:4px 5px;gap:3px;box-shadow:0 2px 9px #142d2007}
 #compose:focus-within{border-color:#50a187;box-shadow:0 0 0 3px #237e600e}
 #input{padding:10px 0;font-size:16px;line-height:24px}
 #input::placeholder{color:var(--dim)}
-#pick,#moreTools,#send,#stop{flex:none;width:44px;min-width:44px;height:44px}
+#moreTools,#send,#stop{flex:none;width:44px;min-width:44px;height:44px}
 #send,#stop{border:2px solid var(--surface);color:var(--surface)}
 #stop{background:var(--ink)}
 #jumpEnd{display:grid;place-items:center;position:absolute;bottom:calc(var(--composer-height,122px) + 8px);right:16px;z-index:3;height:44px;width:44px;border:1px solid var(--muted);box-shadow:0 3px 12px #13282019;color:var(--green);background:var(--surface);border-radius:50%}
@@ -272,7 +261,6 @@ pre{background:var(--code);color:var(--ink);font-size:14px;tab-size:2}
 .typing #compose{gap:2px;padding:1px 3px}
 .typing #bottom{padding:3px 8px 5px}
 .typing #input{max-height:clamp(44px,calc(var(--visible)*.22),86px)}
-.typing #tools{margin:0 0 4px}
 .typing .msg{line-height:1.62}
 .typing #log{padding-inline:16px}
 #sheet{background:var(--sheet)}
@@ -294,14 +282,14 @@ pre{background:var(--code);color:var(--ink);font-size:14px;tab-size:2}
   #home{padding-inline:14px}.homeTitle h1{font-size:25px}
   .thread{gap:9px;min-height:76px}.typeIcon{flex-basis:34px;height:34px;border-radius:11px}
   .thread:after{left:43px}.tail time{font-size:11px}.summary small{font-size:12px}
-  #tools button{font-size:12px;padding-inline:8px}#bottom{padding-inline:8px}
-  #pick,#moreTools{width:40px;min-width:40px}
+  #bottom{padding-inline:8px}
+  #moreTools{width:40px;min-width:40px}
 }
 @media(min-width:760px){#home,#log{padding-left:30px;padding-right:30px}#bottom{padding-inline:26px}}
 @media(prefers-color-scheme:dark){
   :root{--bg:#101715;--surface:#121b18;--ink:#ebf3ee;--dim:#a5b8af;--muted:#2b3a34;--green:#75ddba;--light:#1a3b31;--wash:#202d28;--press:#273b33;--code:#202d28;--sheet:#16211d;--warning:#ffce86;--warning-bg:#44331f;color-scheme:dark}
   #compose,#joinHome input{border-color:#435b51}.thread[data-kind=mobile] .typeIcon{background:#213149;color:#abd1ff}
-  #tools #stopPC{background:#472820;color:#ffb6a4}.modelMark{border-color:#72877e}
+  .modelMark{border-color:#72877e}
   .modelRow:first-child{border-color:var(--muted)}.modelRow[aria-pressed=true] .modelMark:after{border-color:#132820}
   .brand svg path{stroke:#132820}.brand svg circle{fill:#132820}
 }
@@ -327,3 +315,38 @@ pre{background:var(--code);color:var(--ink);font-size:14px;tab-size:2}
 #pendingBody{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;font-size:15px;user-select:text;-webkit-user-select:text}
 #pendingNote{font-size:13px;color:var(--dim);margin-bottom:12px}
 .typing #pendingBar{height:25px;margin-bottom:3px}
+/* The small model label and the expanded actions share the same input row. */
+#moreTools{display:inline-flex;position:relative;isolation:isolate;color:var(--ink);border-radius:50%}
+#moreTools::before{content:"";position:absolute;inset:5px;border-radius:50%;background:var(--wash);z-index:-1;transition:background .16s}
+#moreTools svg{width:21px;height:21px;stroke-width:2.1;transition:transform .2s cubic-bezier(.2,.72,.2,1)}
+.expanded #moreTools::before{background:var(--light)}
+.expanded #moreTools svg{color:var(--green);transform:rotate(45deg)}
+#modelBadge{height:44px;flex:none;max-width:clamp(72px,24vw,128px);min-width:0;justify-content:flex-start;margin-right:4px}
+#modelBadge span{font-size:12px;line-height:18px;font-weight:550;color:var(--green);background:var(--light);border-radius:9px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:4px 8px;min-width:0}
+#compose #tools{position:absolute;z-index:2;inset:0 4px 0 51px;display:flex;gap:5px;align-items:center;overflow-x:auto;scrollbar-width:none;border-radius:0 23px 23px 0;background:var(--surface)}
+#compose #tools button{flex:0 1 87px;display:inline-flex;min-width:58px;min-height:40px;border-radius:14px;gap:5px;padding:0 6px;color:var(--ink);background:var(--wash);font-size:13px;white-space:nowrap}
+#compose #tools svg{width:17px;height:17px;color:var(--green)}
+#compose #tools #chooseModel{background:var(--light);color:var(--green)}
+#compose #tools #stopPC{background:var(--warning-bg);color:var(--warning)}
+#compose #tools #stopPC svg{color:inherit}
+#compose #tools::-webkit-scrollbar{display:none}
+.expanded #compose :is(#modelBadge,#send,#stop){visibility:hidden}
+.expanded #compose #input{opacity:0;pointer-events:none}
+.expanded #compose #input:not(:placeholder-shown){opacity:1;pointer-events:auto}
+.expanded #compose:has(#input:not(:placeholder-shown)){flex-wrap:wrap;row-gap:0}
+.expanded #compose #input:not(:placeholder-shown){flex:1 0 100%;order:-1;padding-inline:12px}
+.expanded #compose:has(#input:not(:placeholder-shown)) #tools{top:auto;bottom:4px;height:44px}
+.typing.expanded #compose:has(#input:not(:placeholder-shown)) #tools{bottom:1px}
+@media(prefers-reduced-motion:no-preference){
+  .expanded #tools button{animation:revealTool .185s cubic-bezier(.18,.76,.22,1) backwards;animation-delay:calc(var(--order) * 32ms)}
+  #modelBadge span{animation:badgeIn .15s ease-out}
+}
+@keyframes revealTool{from{opacity:0;transform:translate3d(-15px,0,0) scale(.94)}to{opacity:1;transform:none}}
+@keyframes badgeIn{from{opacity:.25;transform:scale(.94)}to{opacity:1;transform:none}}
+@media(max-width:365px){
+  #modelBadge{max-width:74px;margin-right:2px}#modelBadge span{font-size:11px;padding-inline:6px}
+  #compose #tools{left:45px;gap:3px}
+  #compose #tools button{gap:3px;font-size:12px;padding-inline:4px}
+  #compose #tools.full button{min-width:48px;gap:2px;padding-inline:2px}
+  #compose #tools.full svg{width:15px;height:15px}
+}

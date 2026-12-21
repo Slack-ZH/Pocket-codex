@@ -21,8 +21,8 @@ function show(name,fromSwipe=false){
   $('shell').dataset.view=name
   $('brand').hidden=name==='chat'
   $('back').hidden=$('title').hidden=name!=='chat'
+  expandTools(false)
   if(name==='chat'){
-    expandTools(false)
     if(prev==='home')enter($('chat'),28,0,245)
     else if(prev!=='chat')enter($('chat'),0,6)
     else enter($('log'),15)
@@ -38,12 +38,41 @@ function show(name,fromSwipe=false){
 const vv=window.visualViewport, shell=$('shell'), composer=$('input'), messages=$('log')
 let layoutFrame=0,atBottom=true,baseline=0,baseWidth=0,keyboard=false
 function expandTools(open){
+  const tray=$('tools'),toggle=$('moreTools')
+  const changed=shell.classList.contains('expanded')!==open
   shell.classList.toggle('expanded',open)
-  $('moreTools').setAttribute('aria-expanded',String(open))
-  $('moreTools').setAttribute('aria-label',open?'收起工具栏':'展开工具栏')
+  tray.hidden=!open
+  toggle.setAttribute('aria-expanded',String(open))
+  toggle.setAttribute('aria-label',open?'收起工具栏':'展开工具栏')
+  if(changed&&composer.value&&activeView==='chat')resize()
+  if(open){
+    tray.scrollLeft=0
+    layoutTools()
+  }
+}
+function layoutTools(){
+  const buttons=Array.from($('tools').children).filter(b=>!b.hidden)
+  buttons.forEach((b,i)=>b.style.setProperty('--order',i))
+  $('tools').classList.toggle('full',buttons.length===4)
 }
 $('moreTools').onpointerdown=e=>e.preventDefault()
 $('moreTools').onclick=()=>expandTools(!shell.classList.contains('expanded'))
+// An open tray reuses the composer row. Typing or tapping away restores the draft.
+document.addEventListener('pointerdown',e=>{
+  if(!shell.classList.contains('expanded')||e.target.closest('#moreTools,#tools'))return
+  expandTools(false)
+},true)
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&shell.classList.contains('expanded')){
+    e.preventDefault();expandTools(false);$('moreTools').focus({preventScroll:true})
+  }
+})
+$('tools').addEventListener('pointerdown',e=>{
+  if(document.activeElement===composer)e.preventDefault()
+})
+$('tools').addEventListener('click',()=>expandTools(false),true)
+composer.addEventListener('beforeinput',()=>expandTools(false))
+composer.addEventListener('compositionstart',()=>expandTools(false))
 function scheduleLayout(){
   if(!layoutFrame)layoutFrame=requestAnimationFrame(layout)
 }
@@ -269,7 +298,7 @@ original.onclick=()=>{
 // All transfers and draft edits use the authenticated, encrypted request channel.
 const picks=new Map(),prefs=new Map(),versions=new Map(),dirty=new Set(),conflicts=new Map()
 let enabled=false,draftTimer,draftWrites=Promise.resolve(),downloadURL='',pushAvailable=false
-const syncOn=id=>enabled&&!!id&&prefs.get(id)?.sync!==false
+const syncOn=id=>enabled&&!!id
 let composing=false, draftPoll=false, draftEpoch=0
 const saving=new Set()
 const chosen=()=>picks.get(current)||[]
@@ -313,6 +342,7 @@ async function transfer(id,files,keys){
   }
 }
 function sheet(title){
+  expandTools(false)
   $('sheet').classList.remove('modelSheet')
   if(downloadURL){URL.revokeObjectURL(downloadURL);downloadURL=''}
   $('sheetTitle').textContent=title
@@ -334,23 +364,24 @@ $('sheet').addEventListener('cancel',e=>{e.preventDefault();dismissSheet()})
 $('sheet').onclose=()=>{if($('sheet').open)return;$('sheet').classList.remove('modelSheet');if(downloadURL)URL.revokeObjectURL(downloadURL);downloadURL='';$('sheetBody').replaceChildren()}
 const effortLabels={none:'关闭',minimal:'最少',low:'低',medium:'中',high:'高',xhigh:'很高',max:'最大',ultra:'超高',persistent:'持续'}
 function drawTools(t){
-  $('tools').hidden=!enabled;$('pick').hidden=!enabled
-  const p=prefs.get(current)
-  const chosenLabel=p?.model?((p.modelName||p.model)+' · '+(effortLabels[p.effort]||p.effort||'默认')):'模型 · 跟随对话'
-  if($('chooseModel').textContent!==chosenLabel||!$('chooseModel').firstElementChild){
-    $('chooseModel').replaceChildren(el('span','modelLabel',chosenLabel))
-    $('chooseModel').setAttribute('aria-label','切换模型，当前'+chosenLabel)
-  }
+  const p=prefs.get(current),badge=$('modelBadge')
+  const name=p?.model?(p.modelName||p.model):(t.model||'跟随对话')
+  const effort=p?.model?p.effort:t.effort
+  const detail=[name,effortLabels[effort]||effort,!p?.model&&t.model?'跟随对话':''].filter(Boolean).join(' · ')
+  const changed=badge.firstElementChild.textContent!==name
+  writeText(badge.firstElementChild,name)
+  badge.title=detail;badge.setAttribute('aria-label','切换模型，当前'+detail)
+  badge.hidden=$('moreTools').hidden=!enabled
+  if(changed&&composer.value)resize()
+  if(!enabled)expandTools(false)
   $('chooseModel').classList.toggle('on',!!p?.model)
-  $('outputs').hidden=!t.files?.length;$('outputs').textContent='文件 '+(t.files?.length||0)
+  $('outputs').hidden=!t.files?.length
+  $('outputs').setAttribute('aria-label','查看对话文件，共'+(t.files?.length||0)+'个')
   $('stopPC').hidden=!t.sharedTurn
-  $('moreTools').hidden=!enabled
-  const on=syncOn(current)
-  $('draftToggle').classList.toggle('on',on)
-  $('draftToggle').setAttribute('aria-pressed',String(on))
-  $('draftToggle').textContent=on?'自动同步':'同步已关'
+  if(!$('tools').hidden)layoutTools()
   $('conflict').hidden=!conflicts.has(current)
 }
+$('modelBadge').onclick=()=>$('chooseModel').click()
 let sheetRequest=0
 $('chooseModel').onclick=async()=>{
   const body=sheet('选择模型'),id=current,request=++sheetRequest
@@ -363,7 +394,7 @@ $('chooseModel').onclick=async()=>{
   options.setAttribute('role','group');options.setAttribute('aria-label','推理强度')
   const label=el('b','effortTitle','推理强度')
   const note=el('p','modelNote',''),apply=el('button','solid','应用到此对话')
-  const follow={id:'',name:'跟随对话',efforts:[]}
+  const follow={id:'',name:snapshot?.model?'跟随对话 · '+snapshot.model:'跟随对话',efforts:[]}
   let selected=follow,effort=''
   function syncButtons(){
     for(const row of rows.children)row.setAttribute('aria-pressed',String(row.dataset.model===selected.id))
@@ -521,29 +552,6 @@ async function checkDraft(){
   }catch{}finally{draftPoll=false}
 }
 setInterval(checkDraft,1100)
-$('draftToggle').onclick=async()=>{
-  const id=current,p=prefs.get(id)||{},on=syncOn(id)
-  if(!id||busy||!paired)return
-  busy=true;updateInput();draftEpoch++
-  try{
-    await flushDraft()
-    if(on){
-      if(conflicts.has(id))throw Error('请先选择要保留的草稿。')
-      await ask({op:'draftOff',id,rev:versions.get(id)??0})
-      prefs.set(id,{...p,sync:false});versions.delete(id);dirty.delete(id)
-      toast('已暂停此对话的自动同步，手机文字保留。')
-    }else{
-      const d=await ask({op:'draft',id})
-      prefs.set(id,{...p,sync:true})
-      if(composer.value&&composer.value!==d.text){
-        dirty.add(id)
-        if(d.text)syncView({id,draft:d})
-        else{versions.set(id,d.rev);await saveDraft(id,composer.value)}
-      }else syncView({id,draft:d})
-    }
-  }catch(e){toast(e.message)}
-  finally{busy=false;draftEpoch++;drawTools(snapshot);updateInput()}
-}
 $('keepLocal').onclick=()=>{
   versions.set(current,conflicts.get(current).rev);conflicts.delete(current);drawTools(snapshot);saveDraft(current,$('input').value)
 }
@@ -561,7 +569,7 @@ function updateInput(){
   $('send').hidden=running;$('stop').hidden=!running
   $('stop').disabled=busy||!paired
   $('send').disabled=busy||!paired||!writable||(!$('input').value.trim()&&!chosen().length)
-  for(const k of ['pick','chooseModel','draftToggle','stopPC','outputs'])$(k).disabled=busy||!paired
+  for(const k of ['pick','chooseModel','modelBadge','moreTools','stopPC','outputs'])$(k).disabled=busy||!paired
   $('inbox').disabled=busy
   $('back').disabled=busy&&openingId===null
   original.disabled=busy||!paired
@@ -722,7 +730,7 @@ $('new').onclick=()=>openChat('')
 $('input').oninput=textChanged
 async function act(op,extra={}){
   if(busy||!current||!paired)return
-  busy=true;updateInput();const id=current,keys=[],files=chosen(),pref=prefs.get(id)||{}
+  expandTools(false);busy=true;updateInput();const id=current,keys=[],files=chosen(),pref=prefs.get(id)||{}
   try{
     if(op==='send'){
       draftEpoch++;clearTimeout(draftTimer)
@@ -1207,7 +1215,7 @@ async function connect(){
       route++;stopOpening();busy=false
       if(!current)show('home')
     }
-    paired=false;$('activity').hidden=true;updateInput();status('已断开');drawInbox([]);hasInbox=false
+    expandTools(false);paired=false;$('activity').hidden=true;updateInput();status('已断开');drawInbox([]);hasInbox=false
     if($('sheet').open)$('sheet').close()
     if(ticket){showJoin('连接码已使用、过期或电脑暂时离线。请在 Safari 重新生成。');return}
     if(e.code===4001){expired();return}
