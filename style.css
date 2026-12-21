@@ -311,3 +311,19 @@ pre{background:var(--code);color:var(--ink);font-size:14px;tab-size:2}
 #chat.edgeDrag.edgeFromRight{box-shadow:5px 0 20px #081c171a}
 #shell.installed #log,#shell.installed #opening{touch-action:pan-y pinch-zoom}
 #shell.installed #log pre{touch-action:auto}
+/* Execution belongs to the scrollable timeline. Only the queued preview stays by the input. */
+#activity{display:flex;align-items:center;height:22px;padding-left:2px;color:var(--green)}
+#entries:has(.msg)+#emptyChat[hidden]+#activity{margin-top:-9px}
+#activity span{display:block;width:15px;height:15px;border-radius:50%;border:2px solid var(--light);border-top-color:currentColor;border-right-color:currentColor}
+@media(prefers-reduced-motion:no-preference){#activity span{animation:working .82s linear infinite}}
+@keyframes working{to{transform:rotate(1turn)}}
+#pendingBar{width:100%;display:flex;align-items:center;gap:6px;padding:0 9px;height:28px;margin:0 0 4px;min-width:0;overflow:hidden;border-radius:10px;background:var(--wash);font-size:12px;line-height:16px;text-align:left;white-space:nowrap;color:var(--dim)}
+#pendingBar svg{width:14px;height:14px;flex:none}
+#pendingBar svg:first-child,#pendingLabel{color:var(--green)}
+#pendingLabel{font-weight:600;flex:none}
+#pendingBar.attention #pendingLabel,#pendingBar.attention svg:first-child{color:var(--warning)}
+#pendingBar.attention{background:var(--warning-bg)}
+#pendingText{flex:1;min-width:0;text-overflow:ellipsis;overflow:hidden}
+#pendingBody{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;font-size:15px;user-select:text;-webkit-user-select:text}
+#pendingNote{font-size:13px;color:var(--dim);margin-bottom:12px}
+.typing #pendingBar{height:25px;margin-bottom:3px}

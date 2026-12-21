@@ -567,14 +567,52 @@ function updateInput(){
   original.disabled=busy||!paired
   $('new').disabled=busy||!paired
   $('deny').disabled=$('allow').disabled=busy||!paired
-  $('input').placeholder=queue?'发送后排到当前任务之后…':state==='queued'?'等待电脑端接收…':running?'正在执行…':'给 Codex 发消息…'
+  $('input').placeholder=queue?'发送后排队…':state==='queued'||running?'写下一条消息…':state==='desktop'?'等待任务完成…':'给 Codex 发消息…'
 }
 $('jumpEnd').onclick=()=>{
   messages.scrollTo({top:messages.scrollHeight,behavior:reduced()?'instant':'smooth'})
 }
 function resize(){$('input').style.height='auto';$('input').style.height=Math.min(130,$('input').scrollHeight)+'px'}
+function queueDetails(t){
+  const note=t.notice||'已排队，等待电脑端接收。'
+  const label=note.includes('暂时无法确认')?'待确认':note.includes('离开队列')?'核对中':note.includes('仍在排队')?'等待接收':'排队中'
+  return {note,label,text:t.queuePreview||'等待电脑接收'}
+}
+$('pendingBar').onclick=()=>{
+  if(snapshot?.state!=='queued')return
+  const {note,text}=queueDetails(snapshot)
+  const body=sheet('排队消息')
+  const detail=el('p','',text),status=el('p','',note)
+  status.id='pendingNote';detail.id='pendingBody'
+  body.append(status,detail)
+}
+function taskUI(t){
+  const pending=t.state==='queued'&&t.queuePreview!==null
+  const working=paired&&!t.approval&&(t.working??['desktop','running','queued'].includes(t.state))
+  $('activity').hidden=!working
+  $('emptyChat').hidden=!!t.items.length||working||pending||!!t.approval
+  const bar=$('pendingBar')
+  bar.hidden=!pending
+  if(pending){
+    const {label,text,note}=queueDetails(t)
+    writeText($('pendingLabel'),label);writeText($('pendingText'),text)
+    bar.classList.toggle('attention',label!=='排队中')
+    if($('pendingNote')){writeText($('pendingNote'),note);writeText($('pendingBody'),text)}
+  }else{
+    writeText($('pendingText'),'')
+    if($('pendingBody')&&$('sheet').open)dismissSheet()
+  }
+  const hint=pending?'':t.notice||(t.kind==='fork'?'当前是分叉，消息只发往这条分叉。':'')
+  $('hint').hidden=!hint||!!t.approval;writeText($('hint'),hint)
+}
 function renderChat(t,first=false){
-  snapshot=t;syncView(t);drawTools(t);if(first)drawFiles();const log=$('log')
+  // Older hosts add a temporary bubble to these specific queued responses.
+  if(t.state==='queued'&&t.queuePreview===undefined&&t.items.at(-1)?.role==='me'&&
+      /^(已排队，|消息仍在排队，|消息已离开队列，)/.test(t.notice||'')){
+    t={...t,queuePreview:t.items.at(-1).text,items:t.items.slice(0,-1)}
+  }
+  const prevState=snapshot?.state
+  snapshot=t;syncView(t);drawTools(t);if(first)drawFiles();const log=$('entries')
   $('title').firstElementChild.textContent=t.title;$('title').lastElementChild.textContent=subtitle(t)
   original.hidden=!t.originalId
   if(first){atBottom=true;$('jumpEnd').hidden=true;$('bottom').scrollTop=0;$('tools').scrollLeft=0}
@@ -594,7 +632,6 @@ function renderChat(t,first=false){
       if(old)old.replaceWith(part);else log.append(part)
     }
     while(log.children.length>t.items.length)log.lastElementChild.remove()
-    if(!t.items.length)log.append(el('p','empty',t.state==='running'?'正在等待回复…':'想让 Codex 做什么？'))
   }
   const a=t.approval
   $('permission').hidden=!a
@@ -607,10 +644,9 @@ function renderChat(t,first=false){
     $('allow').textContent=a.kind==='本轮权限'?'允许本轮':'允许这次'
   }
   drawInbox(inboxItems)
-  let hint={desktop:t.sharedTurn?'已连接电脑任务，可排队发送下一条。':t.canQueue?'电脑正在执行。现在发送会排队，审批请在电脑处理。':'电脑端正在执行，完成后可在这里继续。',running:'Codex 正在处理…'}[t.state]||t.notice||(t.kind==='fork'?'当前是分叉，消息只发往这条分叉。':'')
-  $('hint').hidden=!hint||!!a;$('hint').textContent=hint||''
+  taskUI(t)
   updateInput()
-  if(atBottom&&(first||hash!==previousHash)){log.scrollTop=log.scrollHeight;$('jumpEnd').hidden=true}
+  if(atBottom&&(first||hash!==previousHash||prevState!==t.state)){messages.scrollTop=messages.scrollHeight;$('jumpEnd').hidden=true}
 }
 let ask=async()=>{throw Error('尚未连接')}
 async function refresh(){
@@ -704,11 +740,16 @@ async function act(op,extra={}){
     if(op==='send'){
       picks.delete(id);drawFiles()
       if(result.draft&&!result.draft.conflict)versions.set(id,result.draft.rev)
-      draftEpoch++;atBottom=true
+      draftEpoch++;if(!result.queued)atBottom=true
     }
     if(op==='send'&&$('input').value.trim()===extra.text){$('input').value='';drafts.delete(id);resize()}
     if(op==='send'&&result.draft?.conflict){syncView({id,draft:result.draft});toast('消息已发送。电脑同时修改了草稿，新内容已保留。')}
-    if(op==='send')renderChat({...snapshot,state:result.queued?'queued':'running',notice:result.queued?'已排队，等待电脑端接收。':'',draft:undefined,items:[...snapshot.items,{role:'me',text:[extra.text,...files.map(f=>f.name)].filter(Boolean).join('\n')}]})
+    if(op==='send'){
+      const text=[extra.text,...files.map(f=>f.name)].filter(Boolean).join('\n')
+      const next={...snapshot,canQueue:false,working:true,draft:undefined,notice:''}
+      if(result.queued)renderChat({...next,state:'queued',queuePreview:result.queuePreview||text})
+      else renderChat({...next,state:'running',queuePreview:null,items:[...snapshot.items,{role:'me',text}]})
+    }
   }catch(e){
     toast(e.message)
     if(paired)for(const key of keys)ask({op:'uploadCancel',id,key}).catch(()=>{})
@@ -1080,7 +1121,7 @@ $('pushToggle').onclick=async()=>{
 function expired(){
   route++;pendingRead='';stopOpening();busy=false;rowsData=[];delayedList=null;rowNodes.clear();$('find').value='';$('clearFind').hidden=true
   userClosed=true;paired=false;raw='';record=null;current='';snapshot=null;drafts.clear();picks.clear();prefs.clear();dirty.clear();conflicts.clear();versions.clear();clearTimeout(draftTimer);$('sheet').close();$('attachments').replaceChildren()
-  $('log').replaceChildren();$('list').replaceChildren();$('input').value=''
+  $('entries').replaceChildren();$('activity').hidden=$('pendingBar').hidden=true;$('pendingText').textContent='';$('list').replaceChildren();$('input').value=''
   $('permission').querySelector('pre').textContent=''
   if(isPages){dbOp('del').catch(()=>{});$('joinHome').hidden=false;$('joinNow').disabled=false}status('未配对');gate('需要重新配对','配对已到期或被撤销。请扫描电脑上的新二维码。')
 }
@@ -1166,7 +1207,7 @@ async function connect(){
       route++;stopOpening();busy=false
       if(!current)show('home')
     }
-    paired=false;updateInput();status('已断开');drawInbox([]);hasInbox=false
+    paired=false;$('activity').hidden=true;updateInput();status('已断开');drawInbox([]);hasInbox=false
     if($('sheet').open)$('sheet').close()
     if(ticket){showJoin('连接码已使用、过期或电脑暂时离线。请在 Safari 重新生成。');return}
     if(e.code===4001){expired();return}
