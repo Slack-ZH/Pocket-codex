@@ -2,30 +2,34 @@
 const $=id=>document.getElementById(id), encoder=new TextEncoder(),decoder=new TextDecoder()
 let paired=false, ws=null, current='', activeView='gate', snapshot=null, busy=false, reading=false, retryTimer, delay=1200,toastTimer, lastHash='', userClosed=false, tick=0
 const drafts=new Map()
-// Only animate navigation, never a status poll. Keep the composer out of transforms.
+const reduced=()=>matchMedia('(prefers-reduced-motion: reduce)').matches
 let homeTop=0
-function enter(node,dx=0,dy=0){
-  if(!node.animate||matchMedia('(prefers-reduced-motion: reduce)').matches)return
-  node.getAnimations().forEach(a=>a.cancel())
-  node.animate([{opacity:.32,transform:'translate3d('+dx+'px,'+dy+'px,0)'},{opacity:1,transform:'none'}],
-    {duration:190,easing:'cubic-bezier(.2,.72,.2,1)'})
+function enter(node,dx=0,dy=0,ms=218){
+  if(!node.animate||reduced())return
+  node.getAnimations().filter(a=>a.id==='pc-enter').forEach(a=>a.cancel())
+  node.animate([{opacity:.45,transform:'translate3d('+dx+'px,'+dy+'px,0)'},{opacity:1,transform:'translate3d(0,0,0)'}],
+    {id:'pc-enter',duration:ms,easing:'cubic-bezier(.18,.78,.25,1)'})
 }
 function show(name){
   const prev=activeView
-  if(prev==='home'&&name==='chat')homeTop=$('home').scrollTop
   if(name!=='chat'&&document.activeElement===$('input'))$('input').blur()
   activeView=name
   for(const id of ['gate','home','chat'])$(id).hidden=name!==id
+  $('shell').dataset.view=name
   $('brand').hidden=name==='chat'
   $('back').hidden=$('title').hidden=name!=='chat'
-  if(name==='chat') { expandTools(false);enter($('log'),prev==='gate'?0:22);enter($('title'),10) }
-  else if(name!==prev){
+  if(name==='chat'){
+    expandTools(false)
+    if(prev==='home')enter($('chat'),28,0,245)
+    else if(prev!=='chat')enter($('chat'),0,6)
+    else enter($('log'),15)
+    enter($('title'),10,0,190)
+  }else if(name!==prev){
     if(name==='home'&&prev==='chat')$('home').scrollTop=homeTop
-    enter($(name),prev==='chat'?-17:0,prev==='gate'?6:0)
+    enter($(name),prev==='chat'?-16:0,prev==='gate'?7:0,215)
   }
   drawInbox(inboxItems);scheduleLayout()
 }
-
 // Use the visible viewport exactly once. Safari can pan it over the layout
 // viewport, while Android may already have resized the layout viewport.
 const vv=window.visualViewport, shell=$('shell'), composer=$('input'), messages=$('log')
@@ -62,7 +66,10 @@ function layout(){
   if(activeView==='chat'&&atBottom)messages.scrollTop=messages.scrollHeight
 }
 messages.addEventListener('scroll',()=>{
-  if(activeView==='chat')atBottom=messages.scrollHeight-messages.scrollTop-messages.clientHeight<=24
+  if(activeView==='chat'&&openingId===null){
+    const distance=messages.scrollHeight-messages.scrollTop-messages.clientHeight
+    atBottom=distance<=24;$('jumpEnd').hidden=distance<110
+  }
 },{passive:true})
 for(const event of ['resize','scroll'])vv?.addEventListener(event,scheduleLayout,{passive:true})
 window.addEventListener('resize',scheduleLayout)
@@ -71,10 +78,18 @@ for(const event of ['focus','blur'])composer.addEventListener(event,()=>{
   scheduleLayout();setTimeout(scheduleLayout,100);setTimeout(scheduleLayout,360)
   if(event==='blur')flushDraft()
 })
+if(window.ResizeObserver)new ResizeObserver(entries=>{
+  const height=Math.round(entries[0].target.getBoundingClientRect().height)
+  if(height>0)$('chat').style.setProperty('--composer-height',height+'px')
+}).observe($('bottom'))
 if(window.ResizeObserver)new ResizeObserver(()=>{
   if(atBottom&&activeView==='chat')messages.scrollTop=messages.scrollHeight
 }).observe(messages)
 scheduleLayout()
+for(const [id,path] of [['pushToggle','M6 10a6 6 0 1 1 12 0c0 4 2 5 2 6H4c0-1 2-2 2-6M10 19a2 2 0 0 0 4 0'],['shareHome','M7 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2M10 18h4M9 10h6M12 7v6']]){
+  const label=el('span','',$(id).textContent)
+  $(id).replaceChildren(glyph(path),label)
+}
 function status(text,online=false){
   $('status').classList.toggle('online',online);$('status').lastElementChild.textContent=text
 }
@@ -91,28 +106,153 @@ function ago(ts){
   let d=new Date(ts*1000);return (d.getMonth()+1)+' 月 '+d.getDate()+' 日'
 }
 const labels={desktop:'电脑原对话',mobile:'手机新建',cli:'命令行',exec:'命令行任务',fork:'分叉',other:'其他会话'}
-let historyOpen=false
+// Preserve the target under a finger, including across a server reorder.
+let historyOpen=false, rowsData=[], delayedList=null, releaseTimer=0, holding=false
+const rowNodes=new Map()
+const list=$('list'),home=$('home')
+const secondary=document.createElement('details'),moreSummary=el('summary','','')
+secondary.append(moreSummary)
+secondary.ontoggle=()=>{if(secondary.isConnected&&!$('find').value)historyOpen=secondary.open}
+const none=el('p','empty','')
 function subtitle(t){
   return [labels[t.kind],t.folder,t.id?.slice(-6)].filter(Boolean).join(' · ')
 }
-function renderList(threads){
-  const top=$('home').scrollTop,frag=document.createDocumentFragment(),extra=document.createElement('details')
-  extra.open=historyOpen
-  extra.ontoggle=()=>{if(extra.isConnected)historyOpen=extra.open}
-  const summary=el('summary','','')
-  extra.append(summary)
-  let count=0
-  for(const t of threads){
-    const b=el('button','thread',''),s=el('span','summary','')
-    s.append(el('b','',t.title),el('small','',subtitle(t)));b.append(s,el('time','',ago(t.time)))
-    const archivedKind=['exec','fork','cli'].includes(t.kind)
-    b.onclick=()=>openChat(t.id)
-    if(archivedKind){extra.append(b);count++}else frag.append(b)
-  }
-  if(!threads.length)frag.append(el('p','empty','还没有对话，点右上角开始吧。'))
-  if(count){summary.textContent='分叉与命令行（'+count+'）';frag.append(extra)}
-  $('list').replaceChildren(frag);$('home').scrollTop=top
+function writeText(node,value){
+  if(node.textContent!==value)node.textContent=value
 }
+const rowIcons={
+  desktop:'M4 4.5h16a1.5 1.5 0 0 1 1.5 1.5v10A1.5 1.5 0 0 1 20 17.5H4A1.5 1.5 0 0 1 2.5 16V6A1.5 1.5 0 0 1 4 4.5ZM9 21h6M12 18v3M7 9l2.5 2.5L7 14M12 14h4',
+  mobile:'M7.5 2.5h9a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2ZM10 18.5h4',
+  fork:'M5 5a2 2 0 1 0 4 0a2 2 0 1 0-4 0M7 7v10m0-3c0-5 10-1 10-7m-2-2a2 2 0 1 0 4 0a2 2 0 1 0-4 0M5 19a2 2 0 1 0 4 0a2 2 0 1 0-4 0',
+  cli:'M4 6l6 6-6 6m9 0h7',chevron:'M9 6l6 6-6 6'
+}
+function glyph(path){
+  const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),line=document.createElementNS(ns,'path')
+  svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true')
+  line.setAttribute('d',path);svg.append(line);return svg
+}
+function threadRow(t){
+  let b=rowNodes.get(t.id)
+  if(!b){
+    b=el('button','thread','')
+    b.type='button';b.dataset.id=t.id
+    const icon=el('span','typeIcon',''),text=el('span','summary',''),tail=el('span','tail','')
+    text.append(el('b','',''),el('small','',''))
+    tail.append(el('time','',''),glyph(rowIcons.chevron));b.append(icon,text,tail)
+    b.onclick=()=>openChat(b.dataset.id)
+    rowNodes.set(t.id,b)
+  }
+  const [icon,summary,tail]=b.children
+  if(b.dataset.kind!==t.kind){
+    b.dataset.kind=t.kind;icon.replaceChildren(glyph(rowIcons[t.kind]||rowIcons.cli))
+    icon.setAttribute('aria-label',labels[t.kind]||labels.other)
+  }
+  writeText(summary.firstElementChild,t.title||'新对话')
+  writeText(summary.lastElementChild,[t.folder||labels[t.kind],t.id.slice(-6)].join('  ·  '))
+  writeText(tail.firstElementChild,ago(t.time))
+  return b
+}
+// Only move existing rows whose order actually changed. Never detach an unchanged button.
+function patchRows(parent,nodes,start=0){
+  let i=start
+  for(const node of nodes){
+    if(parent.children[i]!==node)parent.insertBefore(node,parent.children[i]||null)
+    i++
+  }
+  while(parent.children.length>i)parent.lastElementChild.remove()
+}
+function renderList(threads){
+  if(holding){delayedList=threads;return}
+  delayedList=null
+  const query=$('find').value.trim().toLowerCase(),top=home.scrollTop
+  rowsData=threads
+  const primary=[],extra=[],ids=new Set()
+  for(const t of threads){
+    if(!t.id||ids.has(t.id))continue
+    ids.add(t.id)
+    if(query&&![t.title,t.folder,t.id,labels[t.kind]].join(' ').toLowerCase().includes(query))continue
+    const row=threadRow(t)
+    if(['exec','fork','cli'].includes(t.kind))extra.push(row)
+    else primary.push(row)
+  }
+  for(const key of rowNodes.keys())if(!ids.has(key))rowNodes.delete(key)
+  if(extra.length){
+    writeText(moreSummary,'分叉与命令行（'+extra.length+'）')
+    patchRows(secondary,extra,1)
+    secondary.open=!!query||historyOpen;primary.push(secondary)
+  }
+  if(!primary.length){
+    writeText(none,query?'没有匹配的对话，试试项目名或编号。':'还没有对话，点右上角开始吧。');primary.push(none)
+  }
+  patchRows(list,primary)
+  if(home.scrollTop!==top)home.scrollTop=top
+  $('list').removeAttribute('aria-busy')
+}
+let pressed=null,touchRow=null,clickGuard=0
+// A tap that stops inertial scrolling may never synthesize "click" on mobile.
+list.addEventListener('touchstart',e=>{
+  const row=e.target.closest('.thread'),p=e.touches[0]
+  if(row){clearTimeout(releaseTimer);holding=true}
+  touchRow=row&&e.touches.length===1?{row,x:p.clientX,y:p.clientY,top:home.scrollTop,id:p.identifier,time:performance.now()}:null
+},{passive:true})
+function moved(t,p){
+  return !p||t.id!==p.identifier||Math.hypot(t.x-p.clientX,t.y-p.clientY)>10||Math.abs(t.top-home.scrollTop)>6
+}
+list.addEventListener('touchmove',e=>{
+  if(touchRow&&(e.touches.length!==1||moved(touchRow,e.touches[0])))touchRow=null
+},{passive:true})
+list.addEventListener('touchcancel',()=>{touchRow=null;finishPress()},{passive:true})
+list.addEventListener('touchend',e=>{
+  const t=touchRow,p=e.changedTouches[0];touchRow=null
+  finishPress()
+  if(e.target.closest('.thread'))clickGuard=performance.now()+410
+  if(!t||e.touches.length||moved(t,p)||performance.now()-t.time>580||activeView!=='home'||busy)return
+  if(document.elementFromPoint(p.clientX,p.clientY)?.closest('.thread')!==t.row)return
+  if(e.cancelable)e.preventDefault()
+  openChat(t.row.dataset.id)
+},{passive:false})
+list.addEventListener('click',e=>{
+  if(e.detail>0&&performance.now()<clickGuard&&e.pointerType!=='mouse'){
+    e.preventDefault();e.stopImmediatePropagation()
+  }
+},true)
+function finishPress(){
+  if(pressed){pressed.classList.remove('pressed');pressed=null}
+  clearTimeout(releaseTimer)
+  releaseTimer=setTimeout(()=>{
+    if(touchRow)return
+    holding=false
+    if(delayedList&&activeView==='home'&&!busy)renderList(delayedList)
+    delayedList=null
+  },180)
+}
+home.addEventListener('pointerdown',e=>{
+  if(!e.isPrimary)return
+  clearTimeout(releaseTimer);holding=true
+  pressed=e.target.closest('.thread')
+  if(pressed)pressed.classList.add('pressed')
+},{passive:true})
+for(const k of ['pointerup','pointercancel'])window.addEventListener(k,e=>{
+  if(e.isPrimary&&holding)finishPress()
+},{passive:true})
+window.addEventListener('blur',()=>{touchRow=null;finishPress()})
+home.addEventListener('scroll',()=>{
+  if(activeView!=='home'||pressed)return
+  holding=true;finishPress()
+},{passive:true})
+$('find').oninput=()=>{
+  if(!pressed)holding=false
+  $('clearFind').hidden=!$('find').value
+  home.scrollTop=0
+  renderList(delayedList||rowsData)
+}
+$('find').onkeydown=e=>{
+  if(e.isComposing)return
+  if(e.key==='Enter')e.target.blur()
+  if(e.key==='Escape')$('clearFind').click()
+}
+$('clearFind').onpointerdown=e=>e.preventDefault()
+$('clearFind').onclick=()=>{$('find').value='';$('find').oninput();$('find').focus({preventScroll:true})}
 const original=el('button','original','回到原对话')
 original.hidden=true
 $('chat').prepend(original)
@@ -178,7 +318,16 @@ function sheet(title){
   enter(body,0,6)
   return body
 }
-$('dismiss').onclick=()=>$('sheet').close()
+function dismissSheet(){
+  if($('sheet').open)$('sheet').close()
+}
+$('dismiss').onclick=dismissSheet
+$('sheet').addEventListener('click',e=>{
+  if(e.target!==$('sheet'))return
+  const r=e.target.getBoundingClientRect()
+  if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dismissSheet()
+})
+$('sheet').addEventListener('cancel',e=>{e.preventDefault();dismissSheet()})
 $('sheet').onclose=()=>{if($('sheet').open)return;$('sheet').classList.remove('modelSheet');if(downloadURL)URL.revokeObjectURL(downloadURL);downloadURL='';$('sheetBody').replaceChildren()}
 const effortLabels={none:'关闭',minimal:'最少',low:'低',medium:'中',high:'高',xhigh:'很高',max:'最大',ultra:'超高',persistent:'持续'}
 function drawTools(t){
@@ -411,32 +560,38 @@ function updateInput(){
   $('send').disabled=busy||!paired||!writable||(!$('input').value.trim()&&!chosen().length)
   for(const k of ['pick','chooseModel','draftToggle','stopPC','outputs'])$(k).disabled=busy||!paired
   $('inbox').disabled=busy
-  $('back').disabled=busy
+  $('back').disabled=busy&&openingId===null
   original.disabled=busy||!paired
   $('new').disabled=busy||!paired
   $('deny').disabled=$('allow').disabled=busy||!paired
   $('input').placeholder=queue?'发送后排到当前任务之后…':state==='queued'?'等待电脑端接收…':running?'正在执行…':'给 Codex 发消息…'
+}
+$('jumpEnd').onclick=()=>{
+  messages.scrollTo({top:messages.scrollHeight,behavior:reduced()?'instant':'smooth'})
 }
 function resize(){$('input').style.height='auto';$('input').style.height=Math.min(130,$('input').scrollHeight)+'px'}
 function renderChat(t,first=false){
   snapshot=t;syncView(t);drawTools(t);if(first)drawFiles();const log=$('log')
   $('title').firstElementChild.textContent=t.title;$('title').lastElementChild.textContent=subtitle(t)
   original.hidden=!t.originalId
-  if(first)atBottom=true
+  if(first){atBottom=true;$('jumpEnd').hidden=true;$('bottom').scrollTop=0;$('tools').scrollLeft=0}
   const previousHash=lastHash,hash=JSON.stringify(t.items)
   if(first||hash!==lastHash){
     lastHash=hash
-    const frag=document.createDocumentFragment()
-    for(const m of t.items){
-      const part=el('div','msg '+m.role,'')
-      m.text.split(/\x60\x60\x60/).forEach((s,i)=>{
-        if(i%2)part.append(el('pre','',s.replace(/^[\w+-]*\n/,'').trimEnd()))
+    const prior=first?[]:Array.from(log.children)
+    if(first)log.replaceChildren()
+    for(let i=0;i<t.items.length;i++){
+      const m=t.items[i],old=prior[i],cls='msg '+m.role
+      if(old&&old.className===cls&&old.messageText===m.text)continue
+      const part=el('div',cls,'');part.messageText=m.text
+      m.text.split(/\x60\x60\x60/).forEach((s,k)=>{
+        if(k%2)part.append(el('pre','',s.replace(/^[\w+-]*\n/,'').trimEnd()))
         else part.append(document.createTextNode(s))
       })
-      frag.append(part)
+      if(old)old.replaceWith(part);else log.append(part)
     }
-    if(!t.items.length)frag.append(el('p','empty',t.state==='running'?'正在等待回复…':'想让 Codex 做什么？'))
-    log.replaceChildren(frag)
+    while(log.children.length>t.items.length)log.lastElementChild.remove()
+    if(!t.items.length)log.append(el('p','empty',t.state==='running'?'正在等待回复…':'想让 Codex 做什么？'))
   }
   const a=t.approval
   $('permission').hidden=!a
@@ -452,41 +607,78 @@ function renderChat(t,first=false){
   let hint={desktop:t.sharedTurn?'已连接电脑任务，可排队发送下一条。':t.canQueue?'电脑正在执行。现在发送会排队，审批请在电脑处理。':'电脑端正在执行，完成后可在这里继续。',running:'Codex 正在处理…'}[t.state]||t.notice||(t.kind==='fork'?'当前是分叉，消息只发往这条分叉。':'')
   $('hint').hidden=!hint||!!a;$('hint').textContent=hint||''
   updateInput()
-  if(atBottom&&(first||hash!==previousHash))log.scrollTop=log.scrollHeight
+  if(atBottom&&(first||hash!==previousHash)){log.scrollTop=log.scrollHeight;$('jumpEnd').hidden=true}
 }
 let ask=async()=>{throw Error('尚未连接')}
 async function refresh(){
   if(reading||busy||!paired||document.hidden)return
   reading=true
-  const id=current
+  const id=current,viewVersion=route,session=ws
   try{
     if(id){
       const epoch=draftEpoch,t=await ask({op:'read',id})
       if(epoch!==draftEpoch)delete t.draft
-      if(id===current&&!busy)renderChat(t)
+      if(viewVersion===route&&session===ws&&id===current&&!busy&&t.id===id)renderChat(t)
     }else{
       const r=await ask({op:'list'})
-      if(!current&&!busy)renderList(r.threads)
+      if(viewVersion===route&&session===ws&&!current&&!busy)renderList(r.threads)
     }
-  }catch(e){if(paired)toast(e.message)}finally{reading=false}
+  }catch(e){if(paired&&viewVersion===route)toast(e.message)}finally{reading=false}
+}
+let route=0,openingId=null,pendingRead='',openTimer=0
+function stopOpening(){
+  clearTimeout(openTimer);openingId=null
+  $('opening').hidden=true;$('chat').classList.remove('loadingThread');$('chat').removeAttribute('aria-busy')
 }
 async function openChat(id){
-  if(busy||!paired)return
-  busy=true;updateInput()
+  if(busy)return
+  if(!paired){
+    if(id&&!userClosed){
+      pendingRead=id;status('正在重连');toast('连接恢复后将打开这条对话。');connect()
+    }else toast('暂未连接，请稍后重试。')
+    return
+  }
+  const turn=++route,fromList=activeView==='home',old=current,session=ws
+  pendingRead='';busy=true;openingId=id
+  const t0=rowsData.find(t=>t.id===id)||inboxItems.find(t=>t.id===id)
+  if(fromList){
+    $('title').firstElementChild.textContent=t0?.title||(id?'打开对话':'新对话')
+    $('title').lastElementChild.textContent=t0?subtitle(t0):''
+    $('opening').hidden=false;$('chat').classList.add('loadingThread')
+    $('openingText').textContent=id?'正在读取消息…':'正在创建对话…'
+    $('chat').setAttribute('aria-busy','true')
+    homeTop=home.scrollTop
+    $('find').blur()
+    show('chat')
+  }else $('chat').setAttribute('aria-busy','true')
+  updateInput()
+  openTimer=setTimeout(()=>{if(turn===route)$('openingText').textContent='仍在等待电脑响应，可以先返回列表。'},3800)
   try{
     const t=await ask(id?{op:'read',id}:{op:'new'})
-    if(id&&id!==t.id)throw Error('会话编号不匹配，请回到列表重试。')
-    current=t.id;draftEpoch++;composing=false;show('chat');$('input').value=drafts.get(current)||'';resize();renderChat(t,true)
+    if(turn!==route||session!==ws||!paired)return
+    if(!t?.id||id&&id!==t.id)throw Error('会话编号不匹配，请回到列表重试。')
+    stopOpening();current=t.id;draftEpoch++;composing=false
+    if(!fromList)show('chat')
+    composer.value=drafts.get(current)||'';resize();renderChat(t,true)
+    if(fromList)enter(messages,0,5,145)
     if(syncOn(current)&&!t.draft?.rev&&!conflicts.has(current)){
       versions.set(current,0);drafts.set(current,composer.value);saveDraft(current,composer.value)
     }
-  }catch(e){toast(e.message)}finally{busy=false;updateInput()}
+  }catch(e){
+    if(turn!==route)return
+    if(fromList&&activeView==='chat'){current='';snapshot=null;show('home')}
+    else current=old
+    toast(e.message)
+  }finally{if(turn===route){stopOpening();busy=false;updateInput()}}
 }
-$('back').onclick=()=>{
-  if(busy)return
-  flushDraft()
-  drafts.set(current,$('input').value);current='';snapshot=null;show('home');refresh()
+function goBack(){
+  if(activeView!=='chat'||busy&&openingId===null)return
+  if(openingId!==null){busy=false;stopOpening()}
+  else if(current){flushDraft();drafts.set(current,composer.value)}
+  route++;draftEpoch++;composing=false;current='';snapshot=null;pendingRead=''
+  show('home');updateInput();refresh()
 }
+$('back').onclick=goBack
 $('new').onclick=()=>openChat('')
 $('input').oninput=textChanged
 async function act(op,extra={}){
@@ -596,7 +788,7 @@ $('shareHome').onclick=async()=>{
 }
 function drawInbox(rows){
   inboxItems=rows
-  const other=rows.filter(r=>r.id!==current)
+  const other=rows.filter(r=>r.id!==(openingId||current))
   const btn=$('inbox')
   btn.hidden=!paired||activeView==='gate'||!other.length
   btn.textContent=other.length?'待审批 '+other.length+' · '+other[0].title+' ›':''
@@ -713,7 +905,7 @@ $('pushToggle').onclick=async()=>{
   try{
     if(btn.classList.contains('on')){
       await ask({op:'pushOff'})
-      btn.classList.remove('on');btn.textContent='开启任务通知'
+      btn.classList.remove('on');btn.lastElementChild.textContent='开启任务通知'
       const reg=await navigator.serviceWorker?.getRegistration(pageURL)
       if(reg?.scope===pageURL)await (await reg.pushManager.getSubscription())?.unsubscribe()
       toast('已关闭任务通知。');return
@@ -729,13 +921,14 @@ $('pushToggle').onclick=async()=>{
     }
     if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:bytes(key)})
     await ask({op:'pushOn',subscription:sub.toJSON()})
-    btn.classList.add('on');btn.textContent='任务通知已开启'
+    btn.classList.add('on');btn.lastElementChild.textContent='任务通知已开启'
     toast('有待审批操作或手机任务结束时会提醒你，通知不含聊天和命令。')
   }catch(e){toast(e.name==='Error'?e.message:'订阅失败，请检查浏览器通知权限和网络。')}
   finally{btn.disabled=false}
 }
 
 function expired(){
+  route++;pendingRead='';stopOpening();busy=false;rowsData=[];delayedList=null;rowNodes.clear();$('find').value='';$('clearFind').hidden=true
   userClosed=true;paired=false;raw='';record=null;current='';snapshot=null;drafts.clear();picks.clear();prefs.clear();dirty.clear();conflicts.clear();versions.clear();clearTimeout(draftTimer);$('sheet').close();$('attachments').replaceChildren()
   $('log').replaceChildren();$('list').replaceChildren();$('input').value=''
   $('permission').querySelector('pre').textContent=''
@@ -793,11 +986,17 @@ async function connect(){
         if(info.pushError)toast('上次任务通知发送失败，请检查网络或重新订阅。');enabled=info.features>=32;pushAvailable=!!info.push
         $('pushToggle').hidden=!pushAvailable
         $('pushToggle').classList.toggle('on',!!info.subscribed)
-        $('pushToggle').textContent=info.subscribed?'任务通知已开启':'开启任务通知'
+        $('pushToggle').lastElementChild.textContent=info.subscribed?'任务通知已开启':'开启任务通知'
         paired=true;delay=1200;clearTimeout(timer);status('已连接',true);updateInput()
         if(current){try{const list=await ask({op:'list'});if(!list.threads.some(t=>t.id===current))current=''}catch{current=''}}
-        show(current?'chat':'home')
+        if(ws!==socket||!paired)return
+        if(activeView!==(current?'chat':'home'))show(current?'chat':'home')
         await refresh();pollInbox()
+        if(pendingRead&&activeView==='home'&&!busy&&paired){
+          const desired=pendingRead;pendingRead=''
+          if(rowsData.some(t=>t.id===desired))openChat(desired)
+          else toast('这条对话不在当前账号的最近列表中。')
+        }
       }).catch(()=>socket.close())
       return
     }
@@ -812,6 +1011,11 @@ async function connect(){
     clearTimeout(timer)
     for(const p of pending.values()){clearTimeout(p.timeout);p.reject(Error('连接已断开，请在重连后确认任务状态。'))}
     pending.clear();if(ws!==socket)return
+    if(openingId!==null){
+      if(openingId&&activeView==='chat'&&!current)pendingRead=openingId
+      route++;stopOpening();busy=false
+      if(!current)show('home')
+    }
     paired=false;updateInput();status('已断开');drawInbox([]);hasInbox=false
     if($('sheet').open)$('sheet').close()
     if(ticket){showJoin('连接码已使用、过期或电脑暂时离线。请在 Safari 重新生成。');return}
