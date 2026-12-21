@@ -663,7 +663,7 @@ async function openChat(id){
     stopOpening();current=t.id;draftEpoch++;composing=false
     if(!fromList)show('chat')
     composer.value=drafts.get(current)||'';resize();renderChat(t,true)
-    if(fromList)enter(messages,0,5,145)
+    if(fromList){enter(messages,0,5,145);edgeTip()}
     if(syncOn(current)&&!t.draft?.rev&&!conflicts.has(current)){
       versions.set(current,0);drafts.set(current,composer.value);saveDraft(current,composer.value)
     }
@@ -739,6 +739,17 @@ const standalone=!!navigator.standalone||matchMedia('(display-mode: standalone)'
 // Keep one same-URL entry above the list. Never store pairing data or thread IDs.
 let poppingList=false,edge=null
 const chatPage=$('chat')
+shell.classList.toggle('installed',standalone)
+let edgeTipShown=false
+function edgeTip(){
+  if(!standalone||edgeTipShown||!$('toast').hidden||snapshot?.approval||$('sheet').open)return
+  edgeTipShown=true
+  try{
+    if(localStorage.getItem('pocket-edge-tip-37'))return
+    localStorage.setItem('pocket-edge-tip-37','1')
+  }catch{}
+  toast('从屏幕左侧或右侧边缘向内滑，返回最近对话')
+}
 function safariHistory(){
   return !standalone&&(navigator.standalone===false||/iPhone|iPad|iPod/.test(navigator.userAgent)||
     navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)
@@ -772,14 +783,12 @@ function resetEdge(){
   const g=edge
   if(!g)return
   edge=null
-  document.removeEventListener('touchmove',moveEdge,true)
-  document.removeEventListener('touchend',endEdge,true)
   cancelAnimationFrame(g.frame)
   for(const a of g.animations)a.cancel()
   if(!g.preview)return
   home.hidden=true;home.inert=false;home.classList.remove('edgePreview')
   for(const key of ['top','left','width','transform'])home.style[key]=''
-  chatPage.classList.remove('edgeDrag');chatPage.style.transform=''
+  chatPage.classList.remove('edgeDrag','edgeFromRight');chatPage.style.transform=''
 }
 function startPreview(g){
   if(reduced())return
@@ -789,13 +798,14 @@ function startPreview(g){
   home.style.top=chatPage.offsetTop+'px';home.style.left=chatPage.offsetLeft+'px'
   home.style.width=g.width+'px'
   home.hidden=false;home.scrollTop=homeTop
+  chatPage.classList.toggle('edgeFromRight',g.dir<0)
   chatPage.classList.add('edgeDrag')
 }
 function paintEdge(g){
   g.frame=0
   if(g!==edge||!g.preview)return
-  chatPage.style.transform='translate3d('+g.dx+'px,0,0)'
-  home.style.transform='translate3d('+((g.dx-g.width)*.18)+'px,0,0)'
+  chatPage.style.transform='translate3d('+(g.dir*g.dx)+'px,0,0)'
+  home.style.transform='translate3d('+(g.dir*(g.dx-g.width)*.18)+'px,0,0)'
 }
 function settleEdge(commit){
   const g=edge
@@ -811,7 +821,7 @@ function settleEdge(commit){
   cancelAnimationFrame(g.frame);paintEdge(g)
   const settings={duration:commit?Math.round(125+85*(1-g.dx/g.width)):155,
     easing:'cubic-bezier(.2,.75,.26,1)',fill:'forwards'}
-  for(const [node,to] of [[chatPage,commit?g.width:0],[home,commit?0:-g.width*.18]]){
+  for(const [node,to] of [[chatPage,commit?g.dir*g.width:0],[home,commit?0:-g.dir*g.width*.18]]){
     g.animations.push(node.animate([{transform:node.style.transform},
       {transform:'translate3d('+to+'px,0,0)'}],settings))
   }
@@ -824,23 +834,29 @@ document.addEventListener('touchstart',e=>{
   if(edge)resetEdge()
   if(e.touches.length!==1||!edgeAllowed())return
   const p=e.touches[0]
-  if(p.clientX>28||p.clientX<0||!window.getSelection()?.isCollapsed)return
+  const width=window.innerWidth,band=Math.min(44,width*.125)
+  const dir=p.clientX<=band?1:p.clientX>=width-band?-1:0
+  if(!dir||p.clientX<0||p.clientX>width)return
+  const selection=window.getSelection()
+  if(selection&&selection.rangeCount&&!selection.isCollapsed)return
   if(e.target.closest('button,textarea,input,select,a,pre,code,dialog,[contenteditable],#bottom,#inbox,header'))return
   if(!chatPage.contains(e.target)&&e.target!==shell&&e.target!==document.body&&e.target!==document.documentElement)return
-  edge={id:p.identifier,x:p.clientX,y:p.clientY,start:performance.now(),route,width:chatPage.offsetWidth,
+  edge={id:p.identifier,dir,x:p.clientX,y:p.clientY,start:performance.now(),route,width:chatPage.offsetWidth,
     dx:0,locked:false,frame:0,animations:[]}
-  document.addEventListener('touchmove',moveEdge,{passive:false,capture:true})
-  document.addEventListener('touchend',endEdge,{passive:false,capture:true})
 },{passive:true,capture:true})
+// Register before the touch sequence starts. WebKit can deliver non-cancelable
+// moves, or coalesce a short flick into start/end. Neither implies a scroll.
+document.addEventListener('touchmove',moveEdge,{passive:false,capture:true})
+document.addEventListener('touchend',endEdge,{passive:false,capture:true})
 function moveEdge(e){
   const g=edge
   if(!g||g.finishing)return
   const p=e.touches[0]
   if(e.touches.length!==1||p.identifier!==g.id||!edgeAllowed()||g.route!==route){resetEdge();return}
-  const dx=p.clientX-g.x,dy=Math.abs(p.clientY-g.y)
+  const dx=g.dir*(p.clientX-g.x),dy=Math.abs(p.clientY-g.y)
   if(!g.locked){
     if(Math.max(Math.abs(dx),dy)<7)return
-    if(dx<dy*1.45||dx<=0||!e.cancelable){resetEdge();return}
+    if(dx<dy*1.25||dx<=0){resetEdge();return}
     g.locked=true;startPreview(g)
   }
   if(e.cancelable)e.preventDefault()
@@ -851,12 +867,18 @@ function endEdge(e){
   const g=edge
   if(!g||g.finishing)return
   const p=e.changedTouches[0]
-  if(!g.locked||e.touches.length||p.identifier!==g.id||!edgeAllowed()){resetEdge();return}
+  if(e.touches.length||!p||p.identifier!==g.id||!edgeAllowed()||g.route!==route){resetEdge();return}
+  const dx=Math.min(g.width,g.dir*(p.clientX-g.x)),dy=Math.abs(p.clientY-g.y)
+  const elapsed=performance.now()-g.start
+  const fast=dx>=26&&dx/Math.max(1,elapsed)>=.23
+  const commit=dx>dy*1.25&&(fast||dx>=Math.min(48,g.width*.12))
+  if(!g.locked){
+    if(!commit||elapsed>450){resetEdge();return}
+    startPreview(g)
+  }
   if(e.cancelable)e.preventDefault()
-  const dx=Math.min(g.width,p.clientX-g.x),dy=Math.abs(p.clientY-g.y)
-  const fast=dx>=30&&dx/Math.max(1,performance.now()-g.start)>=.32
   g.dx=Math.max(0,dx)
-  settleEdge(dx>dy*1.25&&(fast||dx>=Math.min(64,g.width*.15)))
+  settleEdge(commit)
 }
 for(const event of ['touchcancel','pagehide','blur','resize'])window.addEventListener(event,resetEdge,{passive:true})
 document.addEventListener('visibilitychange',()=>{if(document.hidden)resetEdge()})

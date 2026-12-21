@@ -308,3 +308,6 @@ pre{background:var(--code);color:var(--ink);font-size:14px;tab-size:2}
 /* The real list sits behind the chat during an interactive return. */
 #home.edgePreview{position:absolute;bottom:0;background:var(--surface);pointer-events:none;will-change:transform;overflow:hidden}
 #chat.edgeDrag{z-index:1;will-change:transform;box-shadow:-5px 0 20px #081c171a;pointer-events:none}
+#chat.edgeDrag.edgeFromRight{box-shadow:5px 0 20px #081c171a}
+#shell.installed #log,#shell.installed #opening{touch-action:pan-y pinch-zoom}
+#shell.installed #log pre{touch-action:auto}
