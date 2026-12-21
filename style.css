@@ -305,3 +305,6 @@ pre{background:var(--code);color:var(--ink);font-size:14px;tab-size:2}
   .modelRow:first-child{border-color:var(--muted)}.modelRow[aria-pressed=true] .modelMark:after{border-color:#132820}
   .brand svg path{stroke:#132820}.brand svg circle{fill:#132820}
 }
+/* The real list sits behind the chat during an interactive return. */
+#home.edgePreview{position:absolute;bottom:0;background:var(--surface);pointer-events:none;will-change:transform;overflow:hidden}
+#chat.edgeDrag{z-index:1;will-change:transform;box-shadow:-5px 0 20px #081c171a;pointer-events:none}

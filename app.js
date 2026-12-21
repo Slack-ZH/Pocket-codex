@@ -10,8 +10,11 @@ function enter(node,dx=0,dy=0,ms=218){
   node.animate([{opacity:.45,transform:'translate3d('+dx+'px,'+dy+'px,0)'},{opacity:1,transform:'translate3d(0,0,0)'}],
     {id:'pc-enter',duration:ms,easing:'cubic-bezier(.18,.78,.25,1)'})
 }
-function show(name){
+function show(name,fromSwipe=false){
   const prev=activeView
+  resetEdge()
+  if(prev!=='chat'&&name==='chat')rememberChat()
+  if(prev==='chat'&&name!=='chat')leaveChatEntry()
   if(name!=='chat'&&document.activeElement===$('input'))$('input').blur()
   activeView=name
   for(const id of ['gate','home','chat'])$(id).hidden=name!==id
@@ -26,7 +29,7 @@ function show(name){
     enter($('title'),10,0,190)
   }else if(name!==prev){
     if(name==='home'&&prev==='chat')$('home').scrollTop=homeTop
-    enter($(name),prev==='chat'?-16:0,prev==='gate'?7:0,215)
+    if(!fromSwipe)enter($(name),prev==='chat'?-16:0,prev==='gate'?7:0,215)
   }
   drawInbox(inboxItems);scheduleLayout()
 }
@@ -671,14 +674,14 @@ async function openChat(id){
     toast(e.message)
   }finally{if(turn===route){stopOpening();busy=false;updateInput()}}
 }
-function goBack(){
-  if(activeView!=='chat'||busy&&openingId===null)return
+function goBack(fromSwipe=false){
+  if(!canReturn())return
   if(openingId!==null){busy=false;stopOpening()}
   else if(current){flushDraft();drafts.set(current,composer.value)}
   route++;draftEpoch++;composing=false;current='';snapshot=null;pendingRead=''
-  show('home');updateInput();refresh()
+  show('home',fromSwipe);updateInput();refresh()
 }
-$('back').onclick=goBack
+$('back').onclick=()=>goBack()
 $('new').onclick=()=>openChat('')
 $('input').oninput=textChanged
 async function act(op,extra={}){
@@ -732,6 +735,131 @@ const scan=isPages && /^pc3=([a-f0-9]{20,64})\.([\w-]{43})$/.exec(fragment)
 let raw=scan?scan[2]:isTunnel?fragment:'',gist=scan?scan[1]:'',record=null,connecting=false
 let lastURL='',nextRead=0,latest=0,fetchError=''
 const standalone=!!navigator.standalone||matchMedia('(display-mode: standalone)').matches
+// A Safari system swipe may consume the touch stream before the page sees it.
+// Keep one same-URL entry above the list. Never store pairing data or thread IDs.
+let poppingList=false,edge=null
+const chatPage=$('chat')
+function safariHistory(){
+  return !standalone&&(navigator.standalone===false||/iPhone|iPad|iPod/.test(navigator.userAgent)||
+    navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)
+}
+function rememberChat(){
+  if(!safariHistory()||poppingList||history.state?.pocketChat)return
+  try{history.pushState({pocketChat:true},'')}catch{}
+}
+function leaveChatEntry(){
+  if(!safariHistory()||poppingList||!history.state?.pocketChat)return
+  poppingList=true
+  try{history.back()}catch{poppingList=false}
+}
+window.addEventListener('popstate',()=>{
+  if(!safariHistory())return
+  if(poppingList){
+    poppingList=false
+    if(activeView==='chat')rememberChat()
+    return
+  }
+  if(activeView!=='chat'||history.state?.pocketChat)return
+  resetEdge()
+  if($('sheet').open){$('sheet').close();rememberChat();return}
+  if(!canReturn()){rememberChat();return}
+  goBack()
+})
+function canReturn(){
+  return activeView==='chat'&&(!busy||openingId!==null)
+}
+function resetEdge(){
+  const g=edge
+  if(!g)return
+  edge=null
+  document.removeEventListener('touchmove',moveEdge,true)
+  document.removeEventListener('touchend',endEdge,true)
+  cancelAnimationFrame(g.frame)
+  for(const a of g.animations)a.cancel()
+  if(!g.preview)return
+  home.hidden=true;home.inert=false;home.classList.remove('edgePreview')
+  for(const key of ['top','left','width','transform'])home.style[key]=''
+  chatPage.classList.remove('edgeDrag');chatPage.style.transform=''
+}
+function startPreview(g){
+  if(reduced())return
+  g.preview=true
+  for(const a of chatPage.getAnimations())if(a.id==='pc-enter')a.cancel()
+  home.inert=true;home.classList.add('edgePreview')
+  home.style.top=chatPage.offsetTop+'px';home.style.left=chatPage.offsetLeft+'px'
+  home.style.width=g.width+'px'
+  home.hidden=false;home.scrollTop=homeTop
+  chatPage.classList.add('edgeDrag')
+}
+function paintEdge(g){
+  g.frame=0
+  if(g!==edge||!g.preview)return
+  chatPage.style.transform='translate3d('+g.dx+'px,0,0)'
+  home.style.transform='translate3d('+((g.dx-g.width)*.18)+'px,0,0)'
+}
+function settleEdge(commit){
+  const g=edge
+  if(!g||g.finishing)return
+  g.finishing=true
+  const done=()=>{
+    if(g!==edge)return
+    const back=commit&&g.route===route&&canReturn()&&!$('sheet').open
+    resetEdge()
+    if(back)goBack(true)
+  }
+  if(!g.preview||reduced()||!chatPage.animate){done();return}
+  cancelAnimationFrame(g.frame);paintEdge(g)
+  const settings={duration:commit?Math.round(125+85*(1-g.dx/g.width)):155,
+    easing:'cubic-bezier(.2,.75,.26,1)',fill:'forwards'}
+  for(const [node,to] of [[chatPage,commit?g.width:0],[home,commit?0:-g.width*.18]]){
+    g.animations.push(node.animate([{transform:node.style.transform},
+      {transform:'translate3d('+to+'px,0,0)'}],settings))
+  }
+  g.animations[0].onfinish=done
+}
+function edgeAllowed(){
+  return canReturn()&&!$('sheet').open&&!composing&&(!vv||Math.abs(vv.scale-1)<.03)
+}
+document.addEventListener('touchstart',e=>{
+  if(edge)resetEdge()
+  if(e.touches.length!==1||!edgeAllowed())return
+  const p=e.touches[0]
+  if(p.clientX>28||p.clientX<0||!window.getSelection()?.isCollapsed)return
+  if(e.target.closest('button,textarea,input,select,a,pre,code,dialog,[contenteditable],#bottom,#inbox,header'))return
+  if(!chatPage.contains(e.target)&&e.target!==shell&&e.target!==document.body&&e.target!==document.documentElement)return
+  edge={id:p.identifier,x:p.clientX,y:p.clientY,start:performance.now(),route,width:chatPage.offsetWidth,
+    dx:0,locked:false,frame:0,animations:[]}
+  document.addEventListener('touchmove',moveEdge,{passive:false,capture:true})
+  document.addEventListener('touchend',endEdge,{passive:false,capture:true})
+},{passive:true,capture:true})
+function moveEdge(e){
+  const g=edge
+  if(!g||g.finishing)return
+  const p=e.touches[0]
+  if(e.touches.length!==1||p.identifier!==g.id||!edgeAllowed()||g.route!==route){resetEdge();return}
+  const dx=p.clientX-g.x,dy=Math.abs(p.clientY-g.y)
+  if(!g.locked){
+    if(Math.max(Math.abs(dx),dy)<7)return
+    if(dx<dy*1.45||dx<=0||!e.cancelable){resetEdge();return}
+    g.locked=true;startPreview(g)
+  }
+  if(e.cancelable)e.preventDefault()
+  g.dx=Math.max(0,Math.min(g.width,dx))
+  if(g.preview&&!g.frame)g.frame=requestAnimationFrame(()=>paintEdge(g))
+}
+function endEdge(e){
+  const g=edge
+  if(!g||g.finishing)return
+  const p=e.changedTouches[0]
+  if(!g.locked||e.touches.length||p.identifier!==g.id||!edgeAllowed()){resetEdge();return}
+  if(e.cancelable)e.preventDefault()
+  const dx=Math.min(g.width,p.clientX-g.x),dy=Math.abs(p.clientY-g.y)
+  const fast=dx>=30&&dx/Math.max(1,performance.now()-g.start)>=.32
+  g.dx=Math.max(0,dx)
+  settleEdge(dx>dy*1.25&&(fast||dx>=Math.min(64,g.width*.15)))
+}
+for(const event of ['touchcancel','pagehide','blur','resize'])window.addEventListener(event,resetEdge,{passive:true})
+document.addEventListener('visibilitychange',()=>{if(document.hidden)resetEdge()})
 let ticket=null,homeSlot=standalone,canShare=false,hasInbox=false,inboxBusy=false,inboxItems=[]
 function showJoin(message=''){
   if(!isPages)return
