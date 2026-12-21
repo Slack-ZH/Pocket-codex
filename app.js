@@ -1,13 +1,48 @@
 'use strict';
 const $=id=>document.getElementById(id), encoder=new TextEncoder(),decoder=new TextDecoder()
 let paired=false, ws=null, current='', activeView='gate', snapshot=null, busy=false, reading=false, retryTimer, delay=1200,toastTimer, lastHash='', userClosed=false, tick=0
+const paletteKey='pocket-codex-palette'
+const paletteNames={blue:'蓝白',green:'原版墨绿'}
+function setPalette(choice){
+  const name=choice==='green'?'green':'blue'
+  document.documentElement.dataset.palette=name
+  document.querySelector('meta[name="theme-color"][media*="dark"]').content=name==='green'?'#121b18':'#101c30'
+  $('palette').setAttribute('aria-label','配色设置，当前为'+paletteNames[name])
+  for(const b of document.querySelectorAll('.paletteOption'))b.setAttribute('aria-pressed',String(b.dataset.choice===name))
+}
+let savedPalette
+try{savedPalette=localStorage.getItem(paletteKey)}catch{}
+setPalette(savedPalette)
+window.addEventListener('storage',e=>{if(e.key===paletteKey)setPalette(e.newValue)})
+$('palette').onclick=()=>{
+  const body=sheet('配色设置')
+  const group=el('div','paletteChoices','')
+  const note=el('p','','明暗跟随系统，配色保存在当前浏览器。')
+  note.setAttribute('role','status')
+  for(const [name,label] of Object.entries(paletteNames)){
+    const option=el('button','paletteOption','')
+    option.type='button';option.dataset.choice=name
+    option.setAttribute('aria-pressed',String(document.documentElement.dataset.palette===name))
+    const sample=el('span','paletteSample','')
+    sample.setAttribute('aria-hidden','true')
+    sample.append(el('i','',''),el('i','',''),el('i','',''))
+    option.append(sample,el('b','',label),glyph('M5 12l4.5 4.5L19 7'))
+    option.onclick=()=>{
+      setPalette(name)
+      try{localStorage.setItem(paletteKey,name);dismissSheet()}
+      catch{note.textContent='已切换配色。浏览器限制了存储，刷新后可能恢复默认。'}
+    }
+    group.append(option)
+  }
+  body.append(group,note)
+}
 const drafts=new Map()
 const reduced=()=>matchMedia('(prefers-reduced-motion: reduce)').matches
 let homeTop=0
 function enter(node,dx=0,dy=0,ms=218){
   if(!node.animate||reduced())return
   node.getAnimations().filter(a=>a.id==='pc-enter').forEach(a=>a.cancel())
-  node.animate([{opacity:.45,transform:'translate3d('+dx+'px,'+dy+'px,0)'},{opacity:1,transform:'translate3d(0,0,0)'}],
+  node.animate([{opacity:.84,transform:'translate3d('+dx+'px,'+dy+'px,0)'},{opacity:1,transform:'translate3d(0,0,0)'}],
     {id:'pc-enter',duration:ms,easing:'cubic-bezier(.18,.78,.25,1)'})
 }
 function show(name,fromSwipe=false){
@@ -52,7 +87,7 @@ function expandTools(open){
 }
 function layoutTools(){
   const buttons=Array.from($('tools').children).filter(b=>!b.hidden)
-  buttons.forEach((b,i)=>b.style.setProperty('--order',i))
+  buttons.forEach((b,i)=>b.style.setProperty('--order',buttons.length-1-i))
   $('tools').classList.toggle('full',buttons.length===4)
 }
 $('moreTools').onpointerdown=e=>e.preventDefault()
@@ -88,13 +123,17 @@ function layout(){
   baseline=Math.max(baseline,height,innerHeight)
   const lost=baseline-height
   const up=activeView==='chat'&&(focused||keyboard)&&lost>Math.min(110,baseline*.19)
-  const offset=Math.max(0,Math.round(vv?.offsetTop||0))
+  // Safari can report transient overshoot as the keyboard slides in.
+  const offset=Math.max(0,Math.min(Math.round(vv?.offsetTop||0),Math.max(0,innerHeight-height)))
+  const keepReading=activeView==='chat'&&!atBottom&&openingId===null
+  const top=keepReading?messages.scrollTop:0
   shell.style.setProperty('--visible',height+'px')
   shell.style.setProperty('--pan',offset+'px')
   if(up!==keyboard){
     keyboard=up;shell.classList.toggle('typing',up);expandTools(false)
   }
   shell.classList.toggle('short',up&&height<325)
+  if(keepReading)messages.scrollTop=top
   if(activeView==='chat'&&atBottom)messages.scrollTop=messages.scrollHeight
 }
 messages.addEventListener('scroll',()=>{
@@ -220,9 +259,10 @@ function renderList(threads){
   if(home.scrollTop!==top)home.scrollTop=top
   $('list').removeAttribute('aria-busy')
 }
-let pressed=null,touchRow=null,clickGuard=0
+let pressed=null,touchRow=null,clickGuard=null
 // A tap that stops inertial scrolling may never synthesize "click" on mobile.
 list.addEventListener('touchstart',e=>{
+  clickGuard=null
   const row=e.target.closest('.thread'),p=e.touches[0]
   if(row){clearTimeout(releaseTimer);holding=true}
   touchRow=row&&e.touches.length===1?{row,x:p.clientX,y:p.clientY,top:home.scrollTop,id:p.identifier,time:performance.now()}:null
@@ -237,14 +277,21 @@ list.addEventListener('touchcancel',()=>{touchRow=null;finishPress()},{passive:t
 list.addEventListener('touchend',e=>{
   const t=touchRow,p=e.changedTouches[0];touchRow=null
   finishPress()
-  if(e.target.closest('.thread'))clickGuard=performance.now()+410
-  if(!t||e.touches.length||moved(t,p)||performance.now()-t.time>580||activeView!=='home'||busy)return
+  if(!t||e.touches.length||moved(t,p)||performance.now()-t.time>580){
+    const row=e.target.closest('.thread')
+    if(row)clickGuard={row,until:performance.now()+410}
+    return
+  }
+  if(activeView!=='home'||busy)return
   if(document.elementFromPoint(p.clientX,p.clientY)?.closest('.thread')!==t.row)return
   if(e.cancelable)e.preventDefault()
+  clickGuard={row:t.row,until:performance.now()+410}
   openChat(t.row.dataset.id)
 },{passive:false})
 list.addEventListener('click',e=>{
-  if(e.detail>0&&performance.now()<clickGuard&&e.pointerType!=='mouse'){
+  if(e.detail>0&&clickGuard&&performance.now()<clickGuard.until&&
+      e.target.closest('.thread')===clickGuard.row&&e.pointerType!=='mouse'){
+    clickGuard=null
     e.preventDefault();e.stopImmediatePropagation()
   }
 },true)
@@ -342,6 +389,7 @@ async function transfer(id,files,keys){
   }
 }
 function sheet(title){
+  resetSheetDrag()
   expandTools(false)
   $('sheet').classList.remove('modelSheet')
   if(downloadURL){URL.revokeObjectURL(downloadURL);downloadURL=''}
@@ -354,36 +402,52 @@ function sheet(title){
 function dismissSheet(){
   if($('sheet').open)$('sheet').close()
 }
-let sheetDrag=null
-$('sheet').addEventListener('touchstart',e=>{
-  if(!$('sheet').classList.contains('modelSheet')||e.touches.length!==1)return
-  const p=e.touches[0],r=$('sheet').getBoundingClientRect()
-  if(p.clientY<r.top||$('sheet').scrollTop>0)return
-  sheetDrag={id:p.identifier,y:p.clientY,dy:0,moved:false}
+const panel=$('sheet')
+let sheetDrag=null,sheetTimer=0
+function resetSheetDrag(){
+  clearTimeout(sheetTimer);sheetTimer=0;sheetDrag=null
+  panel.classList.remove('dragging')
+  panel.style.transform=''
+}
+panel.addEventListener('touchstart',e=>{
+  if(sheetTimer)return
+  resetSheetDrag()
+  if(!panel.classList.contains('modelSheet')||e.touches.length!==1)return
+  const p=e.touches[0],r=panel.getBoundingClientRect()
+  if(p.clientY<r.top||p.clientY>r.bottom||p.clientX<r.left||p.clientX>r.right)return
+  if(panel.scrollTop>0||e.target.closest('.modelList')?.scrollTop>0)return
+  sheetDrag={id:p.identifier,x:p.clientX,y:p.clientY,dy:0,moved:false}
 },{passive:true})
-$('sheet').addEventListener('touchmove',e=>{
-  const g=sheetDrag
-  if(!g||e.touches.length!==1||e.touches[0].identifier!==g.id)return
-  const dy=e.touches[0].clientY-g.y
+panel.addEventListener('touchmove',e=>{
+  const g=sheetDrag,p=e.touches[0]
+  if(!g)return
+  if(e.touches.length!==1||p.identifier!==g.id){resetSheetDrag();return}
+  const dy=p.clientY-g.y,dx=Math.abs(p.clientX-g.x)
   if(!g.moved){
-    if(Math.abs(dy)<8)return
-    if(dy<=0){sheetDrag=null;return}
+    if(Math.max(dx,Math.abs(dy))<8)return
+    if(dy<=dx*1.2){sheetDrag=null;return}
     g.moved=true
-    $('sheet').classList.add('dragging')
+    panel.classList.add('dragging')
   }
   if(e.cancelable)e.preventDefault()
   g.dy=Math.max(0,dy)
-  $('sheet').style.transform='translate3d(0,'+g.dy+'px,0)'
+  if(!reduced())panel.style.transform='translate3d(0,'+g.dy+'px,0)'
 },{passive:false})
-$('sheet').addEventListener('touchend',e=>{
+panel.addEventListener('touchend',e=>{
   const g=sheetDrag;sheetDrag=null
-  if(!g||!g.moved)return
-  const commit=g.dy>=Math.min(110,innerHeight*.16)
-  $('sheet').classList.remove('dragging')
-  if(commit){$('sheet').style.transform='translate3d(0,100%,0)';setTimeout(()=>{$('sheet').style.transform='';dismissSheet()},160)}
-  else{$('sheet').style.transform='';}
-},{passive:true})
-$('sheet').addEventListener('touchcancel',()=>{sheetDrag=null;$('sheet').classList.remove('dragging');$('sheet').style.transform=''}, {passive:true})
+  if(!g?.moved)return
+  if(e.cancelable)e.preventDefault()
+  const p=e.changedTouches[0]
+  if(!p||p.identifier!==g.id||p.clientY-g.y<Math.min(90,panel.offsetHeight*.22)){
+    resetSheetDrag();return
+  }
+  panel.classList.remove('dragging')
+  if(reduced()){dismissSheet();return}
+  panel.style.transform='translate3d(0,'+(innerHeight-panel.offsetTop)+'px,0)'
+  sheetTimer=setTimeout(()=>{dismissSheet();resetSheetDrag()},180)
+},{passive:false})
+panel.addEventListener('touchcancel',resetSheetDrag,{passive:true})
+panel.addEventListener('close',()=>{if(!panel.open)resetSheetDrag()})
 $('dismiss').onclick=dismissSheet
 $('sheet').addEventListener('click',e=>{
   if(e.target!==$('sheet'))return
@@ -812,7 +876,13 @@ const fragment=location.hash.slice(1)
 if(fragment)history.replaceState(null,'',location.pathname)
 const scan=isPages && /^pc3=([a-f0-9]{20,64})\.([\w-]{43})$/.exec(fragment)
 let raw=scan?scan[2]:isTunnel?fragment:'',gist=scan?scan[1]:'',record=null,connecting=false
-let lastURL='',nextRead=0,latest=0,fetchError=''
+let lastURL='',candidate='',nextRead=0,latest=0,fetchError='',refreshAddress=false
+const validRelay=url=>typeof url==='string'&&/^https:\/\/[a-z0-9-]{1,63}\.trycloudflare\.com$/.test(url)
+function resetAddress(){
+  lastURL=candidate=fetchError='';refreshAddress=false
+  latest=nextRead=blockedUntil=limitedAttempts=0
+  clearTimeout(retryTimer)
+}
 const standalone=!!navigator.standalone||matchMedia('(display-mode: standalone)').matches
 // A Safari system swipe may consume the touch stream before the page sees it.
 // Keep one same-URL entry above the list. Never store pairing data or thread IDs.
@@ -914,11 +984,14 @@ document.addEventListener('touchstart',e=>{
   if(e.touches.length!==1||!edgeAllowed())return
   const p=e.touches[0]
   const width=window.innerWidth,band=Math.min(44,width*.125)
-  const dir=p.clientX<=band?1:p.clientX>=width-band?-1:0
+  const rect=chatPage.getBoundingClientRect()
+  const dir=p.clientX<=band||Math.abs(p.clientX-rect.left)<=band?1:
+    p.clientX>=width-band||Math.abs(p.clientX-rect.right)<=band?-1:0
   if(!dir||p.clientX<0||p.clientX>width)return
   const selection=window.getSelection()
   if(selection&&selection.rangeCount&&!selection.isCollapsed)return
   if(e.target.closest('button,textarea,input,select,a,pre,code,dialog,[contenteditable],#bottom,#inbox,header'))return
+  if(p.clientY<rect.top||p.clientY>rect.bottom)return
   if(!chatPage.contains(e.target)&&e.target!==shell&&e.target!==document.body&&e.target!==document.documentElement)return
   edge={id:p.identifier,dir,x:p.clientX,y:p.clientY,start:performance.now(),route,width:chatPage.offsetWidth,
     dx:0,locked:false,frame:0,animations:[]}
@@ -964,7 +1037,7 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)resetEdge()
 let ticket=null,homeSlot=standalone,canShare=false,hasInbox=false,inboxBusy=false,inboxItems=[]
 function showJoin(message=''){
   if(!isPages)return
-  userClosed=true;ticket=null;raw='';gist=''
+  resetAddress();userClosed=true;ticket=null;raw='';gist=''
   $('joinHome').hidden=false;$('joinNow').disabled=false
   status('未配对')
   gate(message?'连接码不可用':'连接你的电脑',message||(standalone?'主屏幕首次使用需要授权，Safari 会保持配对。':'首次使用请扫描电脑上的配对二维码。'))
@@ -1058,17 +1131,53 @@ function dbOp(action,value){
     opening.onsuccess=()=>{
       const db=opening.result,tx=db.transaction('pair',action==='get'?'readonly':'readwrite'),s=tx.objectStore('pair')
       let r
-      try{r=action==='get'?s.get('device'):action==='del'?s.delete('device'):s.put(value,'device')}catch(e){db.close();reject(e);return}
+      try{
+        if(action==='update'){
+          // A delayed write must never restore a removed or replaced pairing.
+          r=s.get('device')
+          r.onsuccess=()=>{
+            const saved=r.result
+            if(saved&&saved.gist===value.gist&&saved.until===value.until&&(saved.latest||0)<=value.latest){
+              s.put({...saved,latest:value.latest,relay:value.relay},'device')
+            }
+          }
+        }else r=action==='get'?s.get('device'):action==='del'?s.delete('device'):s.put(value,'device')
+      }catch(e){db.close();reject(e);return}
       tx.oncomplete=()=>{db.close();resolve(r.result)}
       tx.onabort=()=>{db.close();reject(tx.error)}
     }
   })
 }
+// Separate local cache key. Never put a tunnel address in localStorage or a URL fragment.
+function relayParams(pair,iv){
+  return {name:'AES-GCM',iv,additionalData:encoder.encode(['relay-v1',pageURL,pair.gist,pair.until,pair.latest].join('|'))}
+}
+async function restoreRelay(pair){
+  const cache=pair.relay
+  if(!cache||pair.until*1000<=Date.now())return ''
+  try{
+    const data=await crypto.subtle.decrypt(relayParams(pair,cache.iv),cache.key,cache.data)
+    const url=decoder.decode(data)
+    return validRelay(url)?url:''
+  }catch{return ''}
+}
+async function saveRelay(pair,url){
+  if(!pair||!validRelay(url)||pair.until*1000<=Date.now())return
+  const version=pair.latest
+  try{
+    const key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt'])
+    const iv=crypto.getRandomValues(new Uint8Array(12))
+    const data=await crypto.subtle.encrypt(relayParams(pair,iv),key,encoder.encode(url))
+    if(record!==pair||pair.latest!==version||lastURL!==url)return
+    pair.relay={key,iv,data}
+    await dbOp('update',pair)
+  }catch{} // Storage restrictions must not interrupt a working session.
+}
 async function remember(info){
   if(!isPages||!gist||!validKey(info.issued)||!Number.isSafeInteger(info.until))throw Error('无效配对')
   const b=bytes(info.issued)
   record={key:await aes(b,['encrypt','decrypt']),box:await boxKey(b),gist,until:info.until,latest:0,homeSlot}
-  raw='';latest=0;nextRead=0
+  raw='';resetAddress()
   let saved=false
   try{
     await dbOp('set',record);saved=true
@@ -1078,24 +1187,38 @@ async function remember(info){
   if(info.joinGist&&saved)$('saveTip').textContent='主屏幕已连接，原配对有效期内可直接打开。'
   $('saveTip').hidden=false
 }
+let blockedUntil=0,limitedAttempts=0
+function addressError(r){
+  const now=Date.now(),remaining=r.headers.get('x-ratelimit-remaining')
+  const reset=Number(r.headers.get('x-ratelimit-reset'))*1000
+  const retry=r.headers.get('retry-after')?.trim()
+  const after=retry?(/^\d+$/.test(retry)?now+Number(retry)*1000:Date.parse(retry)):0
+  const empty=remaining==='0'
+  const wait=Math.min(900000,60000*2**Math.min(limitedAttempts++,4))
+  const deadline=Math.max(empty&&Number.isFinite(reset)?reset:0,Number.isFinite(after)?after:0)
+  blockedUntil=nextRead=deadline>now?deadline:now+wait
+  const when=new Date(nextRead).toLocaleTimeString('zh-CN',{hour12:false})
+  const reason=empty?'GitHub 匿名查询额度已用完':r.status===429?'GitHub 暂时限制查询频率':'GitHub 拒绝了地址查询'
+  return reason+'（HTTP '+r.status+'）。将在 '+when+' 自动重试。'
+}
 async function discover(box){
   if(!isPages||!/^[a-f0-9]{20,64}$/.test(gist))throw Error('请扫描电脑上的配对二维码。')
   if(Date.now()<nextRead){
+    if(candidate)return candidate
     if(lastURL)return lastURL
     throw Error(fetchError||'等待重试，请稍后再试。')
   }
-  nextRead=Date.now()+70000
+  candidate='';nextRead=Date.now()+70000
   const abort=new AbortController(),to=setTimeout(()=>abort.abort(),12000)
   try{
     const r=await fetch('https://api.github.com/gists/'+gist+'?pc='+Date.now(),{signal:abort.signal,credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',cache:'no-store'})
     if(!r.ok){
       if(r.status===403||r.status===429){
-        const reset=Number(r.headers.get('x-ratelimit-reset'))*1000
-        nextRead=Math.max(nextRead,Math.min(Date.now()+3600000,reset||Date.now()+120000))
-        throw Error('GitHub 限流或拒绝访问，稍后会自动重试。')
+        throw Error(addressError(r))
       }
       throw Error('无法读取 Secret Gist，请检查电脑端的配置和网络。')
     }
+    blockedUntil=limitedAttempts=0
     const m=await r.json(),f=m.files?.['pocket-codex.json']
     if(m.public!==false||m.id!==gist||!f||f.truncated||typeof f.content!=='string'||f.content.length>4096)throw Error('Gist 文件无效，请检查电脑端。')
     let doc
@@ -1106,11 +1229,12 @@ async function discover(box){
       const clear=await crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12),additionalData:encoder.encode('pc3|'+pageURL+'|'+gist)},box,b.slice(12))
       doc=JSON.parse(decoder.decode(clear))
     }catch{throw Error('无法验证地址，可能已撤销配对。请确认电脑显示地址已更新。')}
-    if(!/^https:\/\/[a-z0-9-]{1,63}\.trycloudflare\.com$/.test(doc.url)||doc.until!==(record?.until||0)||!Number.isSafeInteger(doc.at)||doc.at<Date.now()-31*86400000||doc.at>Date.now()+300000||doc.at<latest)throw Error('地址已过期或不匹配，请检查设备时间和配对。')
-    latest=doc.at;lastURL=doc.url;fetchError=''
-    if(record&&record.latest<latest){
-      record.latest=latest
-      try{await dbOp('set',record)}catch{}
+    if(!validRelay(doc.url)||doc.until!==(record?.until||0)||!Number.isSafeInteger(doc.at)||doc.at<Date.now()-31*86400000||doc.at>Date.now()+300000||doc.at<latest)throw Error('地址已过期或不匹配，请检查设备时间和配对。')
+    latest=doc.at;candidate=doc.url;fetchError=''
+    if(record&&(record.latest||0)<latest){
+      record.latest=latest;delete record.relay
+      if(lastURL!==candidate)lastURL=''
+      try{await dbOp('update',record)}catch{}
     }
     return doc.url
   }catch(e){
@@ -1122,7 +1246,10 @@ async function prepare(){
   if(window.top!==window.self){gate('请直接打开网页','此页面不能嵌入其他网站。');return}
   if(isPages&&!scan){
     try{record=await dbOp('get')}catch{}
-    if(record){gist=record.gist;latest=record.latest||0;homeSlot=standalone||!!record.homeSlot}
+    if(record){
+      gist=record.gist;latest=record.latest||0;homeSlot=standalone||!!record.homeSlot
+      lastURL=await restoreRelay(record)
+    }
   }
   await connect()
 }
@@ -1157,35 +1284,59 @@ $('pushToggle').onclick=async()=>{
 }
 
 function expired(){
+  resetAddress()
   route++;pendingRead='';stopOpening();busy=false;rowsData=[];delayedList=null;rowNodes.clear();$('find').value='';$('clearFind').hidden=true
   userClosed=true;paired=false;raw='';record=null;current='';snapshot=null;drafts.clear();picks.clear();prefs.clear();dirty.clear();conflicts.clear();versions.clear();clearTimeout(draftTimer);$('sheet').close();$('attachments').replaceChildren()
   $('entries').replaceChildren();$('activity').hidden=$('pendingBar').hidden=true;$('pendingText').textContent='';$('list').replaceChildren();$('input').value=''
   $('permission').querySelector('pre').textContent=''
   if(isPages){dbOp('del').catch(()=>{});$('joinHome').hidden=false;$('joinNow').disabled=false}status('未配对');gate('需要重新配对','配对已到期或被撤销。请扫描电脑上的新二维码。')
 }
+function resumeConnection(){
+  if(!document.hidden&&!userClosed&&!paired&&!connecting&&(!ws||ws.readyState===3))connect()
+}
+window.addEventListener('online',resumeConnection)
+window.addEventListener('pageshow',e=>{if(e.persisted)resumeConnection()})
 async function connect(){
   clearTimeout(retryTimer)
   if(window.top!==window.self||connecting||ws&&ws.readyState<=1)return
   if(record&&record.until*1000<=Date.now()){expired();return}
   if(!record&&!ticket&&!validKey(raw)){if(isPages){showJoin();return}status('未配对');gate('连接你的电脑','请用手机相机扫描电脑上的配对二维码。');return}
   if(!window.crypto?.subtle){status('无法连接');gate('请使用系统浏览器','请在 Safari 或 Chrome 中打开完整的扫码链接。');return}
-  userClosed=false;status('连接中')
+  userClosed=false
+  if(navigator.onLine===false){
+    status('网络离线')
+    if(activeView==='gate')gate('手机网络已断开','网络恢复后会自动重新连接。',true)
+    return
+  }
+  status('连接中')
+  $('retry').disabled=false
   if(activeView==='gate')gate('正在连接电脑','请保持电脑端程序运行。')
   connecting=true
   let key,target
+  const cached=isPages&&record&&!ticket&&lastURL&&(!refreshAddress||Date.now()<nextRead)
+  const pairing=record
+  if(cached&&activeView==='gate')gate('正在连接电脑','正在尝试上次成功连接的地址。')
   try{
     key=record?record.key:await aes(bytes(ticket?.secret||raw),['encrypt','decrypt'])
-    target=ticket?ticket.target:isPages?await discover(record?record.box:await boxKey(bytes(raw))):location.origin
+    target=ticket?ticket.target:cached?lastURL:isPages?await discover(record?record.box:await boxKey(bytes(raw))):location.origin
+    if(record!==pairing||userClosed)return
   }catch(e){
     status('暂时离线')
     if(ticket){showJoin('请重新复制连接码。');return}
-    gate('地址查询失败',e.message,true)
-    retryTimer=setTimeout(connect,Math.max(5000,nextRead-Date.now()))
+    if(userClosed||record!==pairing)return
+    if(activeView==='gate')gate('地址查询失败',e.message,true)
+    else toast(e.message)
+    if(!lastURL&&blockedUntil>Date.now()){
+      $('retry').disabled=true
+      setTimeout(()=>{if(Date.now()>=blockedUntil)$('retry').disabled=false},blockedUntil-Date.now()+10)
+    }
+    retryTimer=setTimeout(resumeConnection,lastURL?Math.min(15000,Math.max(1000,nextRead-Date.now())):Math.max(5000,nextRead-Date.now()))
     return
   }finally{connecting=false}
   let challenge='',seq=0,recv=0,chain=Promise.resolve(),reads=Promise.resolve(),pending=new Map()
   const socket=new WebSocket('wss://'+new URL(target).host+'/ws');ws=socket;socket.binaryType='arraybuffer'
-  const timer=setTimeout(()=>{if(!paired)socket.close()},17000)
+  let authenticated=false
+  const timer=setTimeout(()=>{if(!authenticated)socket.close()},cached?8000:17000)
   ask=(msg)=>new Promise((resolve,reject)=>{
     if(socket.readyState!==1){reject(Error('连接已断开'));return}
     const n=seq++
@@ -1205,9 +1356,17 @@ async function connect(){
         if(socket!==ws||socket.readyState!==1)return
         if(ticket){
           if(!info.issued||!/^[a-f0-9]{20,64}$/.test(info.joinGist||''))throw Error('连接码无效')
-          gist=info.joinGist;homeSlot=true;ticket=null;lastURL=target
+          gist=info.joinGist;homeSlot=true;ticket=null
         }
+        if(info.ok!==true)throw Error('电脑未确认连接')
         if(info.issued)await remember(info)
+        if(socket!==ws||socket.readyState!==1||userClosed)return
+        authenticated=true
+        if(isPages&&record){
+          const changed=lastURL!==target||!record.relay
+          lastURL=target;candidate='';refreshAddress=false;fetchError=''
+          if(changed)saveRelay(record,target)
+        }
         $('joinHome').hidden=true
         canShare=isPages&&!!info.handoff;hasInbox=!!info.approvalInbox
         $('shareHome').hidden=!canShare||homeSlot
@@ -1240,6 +1399,7 @@ async function connect(){
     clearTimeout(timer)
     for(const p of pending.values()){clearTimeout(p.timeout);p.reject(Error('连接已断开，请在重连后确认任务状态。'))}
     pending.clear();if(ws!==socket)return
+    if(userClosed)return
     if(openingId!==null){
       if(openingId&&activeView==='chat'&&!current)pendingRead=openingId
       route++;stopOpening();busy=false
@@ -1251,14 +1411,29 @@ async function connect(){
     if(e.code===4001){expired();return}
     if(e.code===4002){userClosed=true;gate('另一页面已连接','同一入口已有页面连接。点下方按钮切回此页面。',true);return}
     if(e.code===4004){userClosed=true;gate('保存失败','请检查 Windows 本地应用数据目录的写入权限。');return}
-    if(activeView==='gate')gate('暂时连不上电脑',record?'等待电脑上线并更新地址。若已撤销配对，请扫描新二维码。':'请确认程序正在运行，并使用当前二维码。',true)
-    if(!document.hidden){
-      retryTimer=setTimeout(connect,delay);delay=Math.min(20000,delay*1.6)
+    const offline=navigator.onLine===false
+    if(!authenticated&&!offline&&isPages&&record)refreshAddress=true
+    const lookup=refreshAddress&&Date.now()>=nextRead
+    if(activeView==='gate'){
+      if(offline)gate('手机网络已断开','网络恢复后会自动重新连接。',true)
+      else if(blockedUntil>Date.now()&&fetchError)gate('地址查询受限',fetchError,true)
+      else if(lookup)gate('上次的地址连接失败','正在向 GitHub 查询电脑的最新地址。')
+      else if(challenge)gate('电脑未确认连接','已接通隧道，请检查电脑端服务和配对状态。将自动重试。',true)
+      else gate('暂时无法接通隧道','电脑可能离线，或隧道暂时不可用。将自动重试。',true)
+    }
+    if(!document.hidden&&!offline){
+      retryTimer=setTimeout(resumeConnection,lookup?250:delay);delay=Math.min(20000,delay*1.6)
     }
   }
 }
-$('retry').onclick=()=>{if(nextRead<Date.now()+62000)nextRead=0;connect()}
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!userClosed){if(!paired)connect();else{refresh();pollInbox()}}})
+$('retry').onclick=()=>{
+  if(Date.now()<blockedUntil){
+    if(lastURL)connect() // Only retry the saved relay during GitHub's cooldown.
+    return
+  }
+  nextRead=0;connect()
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!userClosed){if(!paired)resumeConnection();else{refresh();pollInbox()}}})
 setInterval(()=>{tick++;if(record&&record.until*1000<=Date.now()){if(ws)ws.close();expired();return}if(!paired||document.hidden||busy)return
   if(current&&(['desktop','running','unknown','queued'].includes(snapshot?.state)||tick%2===0)||tick%6===0)refresh()
 },1800)
