@@ -1038,7 +1038,7 @@ async function followNotice(){
   }catch{toast('连接恢复后将重试打开通知。')}
   finally{openingNotice=false}
 }
-const workerURL=new URL('notify.js?v=52',pageURL).href
+const workerURL=new URL('notify.js?v=53',pageURL).href
 async function latestWorker(){
   const reg=await navigator.serviceWorker.register(workerURL,{scope:'./',updateViaCache:'none'})
   if(reg.scope!==pageURL)throw Error('通知地址不匹配。')
@@ -1055,7 +1055,7 @@ function checkWorker(reg,test=false){
     const timeout=setTimeout(()=>{port1.close();reject(Error('通知组件未响应，请重新打开应用。'))},5000)
     port1.onmessage=({data})=>{
       clearTimeout(timeout);port1.close()
-      if(data?.version===52&&data.ok)resolve(true)
+      if(data?.version===53&&data.ok)resolve(true)
       else reject(Error('未能显示预览，请检查通知权限。'))
     }
     reg.active.postMessage({type:'pocket-worker-check',test},[port2])
@@ -1518,7 +1518,7 @@ $('pushCheck').onclick=async()=>{
     if(!paired||session!==ws||!$('pushToggle').classList.contains('on'))return
     await checkWorker(reg,true)
     phonePush.worker=true
-    toast('已请求显示「通知检查 52」，请查看通知中心。')
+    toast('已请求显示「通知检查 53」，请查看通知中心。')
     pollInbox()
   }catch(e){toast(e.name==='Error'?e.message:'检查失败，请确认网络连接后重试。')}
   finally{button.disabled=false;button.textContent='检查通知'}
