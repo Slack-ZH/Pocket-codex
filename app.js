@@ -42,6 +42,7 @@ function enter(node,dx=0,dy=0,ms=218){
 }
 function show(name,fromSwipe=false){
   const prev=activeView
+  if(name!=='chat')stopThinkingClock()
   resetEdge()
   if(prev!=='chat'&&name==='chat')rememberChat()
   if(prev==='chat'&&name!=='chat')leaveChatEntry()
@@ -785,10 +786,46 @@ $('pendingBar').onclick=()=>{
   status.id='pendingNote';detail.id='pendingBody'
   body.append(status,detail)
 }
+let thinkingClock=null,thinkingTimer=0
+function thinkingText(seconds){
+  const h=Math.floor(seconds/3600),m=Math.floor(seconds/60)%60,s=seconds%60
+  return '已思考 '+(h?h+' 小时 ':'')+(h||m?m+' 分 ':'')+s+' 秒'
+}
+function stopThinkingClock(){
+  clearTimeout(thinkingTimer);thinkingTimer=0;thinkingClock=null
+  $('activity').hidden=true
+}
+function tickThinking(){
+  clearTimeout(thinkingTimer)
+  if(!thinkingClock||activeView!=='chat'||document.hidden||!paired)return
+  const elapsed=Math.max(0,Date.now()-thinkingClock.origin)
+  writeText($('thinkingTime'),thinkingText(Math.floor(elapsed/1000)))
+  thinkingTimer=setTimeout(tickThinking,Math.max(50,1000-elapsed%1000))
+}
+function syncThinking(t,working){
+  if(!working){stopThinkingClock();return}
+  $('activity').hidden=false
+  const valid=Number.isFinite(t.elapsedMs)&&t.elapsedMs>=0&&t.startedAt>0
+  if(valid){
+    // Use the computer's elapsed interval so a phone with a different clock
+    // still shows the same duration after reconnecting or switching chats.
+    const origin=Date.now()-t.elapsedMs
+    const same=thinkingClock?.id===t.id&&thinkingClock.start===t.startedAt
+    if(!same||Math.abs(thinkingClock.origin-origin)>1500)
+      thinkingClock={id:t.id,start:t.startedAt,origin}
+  }else if(t.localStartedAt){
+    thinkingClock={id:t.id,start:null,origin:t.localStartedAt}
+  }else if(thinkingClock?.id!==t.id){
+    thinkingClock=null
+  }
+  if(thinkingClock)tickThinking()
+  else writeText($('thinkingTime'),'思考中…')
+}
+document.addEventListener('visibilitychange',tickThinking)
 function taskUI(t){
   const pending=t.state==='queued'&&t.queuePreview!==null
   const working=paired&&!t.approval&&(t.working??['desktop','running','queued'].includes(t.state))
-  $('activity').hidden=!working
+  syncThinking(t,working)
   $('emptyChat').hidden=!!t.items.length||working||pending||!!t.approval
   const bar=$('pendingBar')
   bar.hidden=!pending
@@ -959,7 +996,7 @@ async function act(op,extra={}){
       const text=[extra.text,...files.map(f=>f.name)].filter(Boolean).join('\n')
       const next={...snapshot,canQueue:false,working:true,draft:undefined,notice:''}
       if(result.queued)renderChat({...next,state:'queued',queuePreview:result.queuePreview||text})
-      else renderChat({...next,state:'running',queuePreview:null,items:[...snapshot.items,{role:'me',text}]})
+      else renderChat({...next,state:'running',localStartedAt:Date.now(),startedAt:null,elapsedMs:null,queuePreview:null,items:[...snapshot.items,{role:'me',text}]})
     }
   }catch(e){
     toast(e.message)
@@ -1007,7 +1044,7 @@ if(isPages&&'serviceWorker' in navigator){
     noticeId=e.data.target;followNotice()
   })
   navigator.serviceWorker.getRegistration(pageURL).then(reg=>{
-    if(reg?.scope===pageURL)return reg.update()
+    if(reg?.scope===pageURL)return navigator.serviceWorker.register('./notify.js?v=50',{scope:'./',updateViaCache:'none'})
   }).catch(()=>{})
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)followNotice()})
@@ -1405,7 +1442,7 @@ $('pushToggle').onclick=async()=>{
     }
     if(!('serviceWorker' in navigator)||!('Notification' in window)||!('PushManager' in window))throw Error('此浏览器不支持推送。iPhone 请先添加到主屏幕，再从图标打开。')
     if(await Notification.requestPermission()!=='granted')throw Error('请在浏览器设置中允许通知。')
-    const reg=await navigator.serviceWorker.register('./notify.js',{scope:'./'})
+    const reg=await navigator.serviceWorker.register('./notify.js?v=50',{scope:'./',updateViaCache:'none'})
     await navigator.serviceWorker.ready
     const {key}=await ask({op:'pushKey'})
     let sub=await reg.pushManager.getSubscription()
@@ -1545,7 +1582,7 @@ async function connect(){
       route++;stopOpening();busy=false
       if(!current)show('home')
     }
-    expandTools(false);paired=false;$('activity').hidden=true;updateInput();status('已断开');drawInbox([]);hasInbox=false
+    expandTools(false);paired=false;stopThinkingClock();updateInput();status('已断开');drawInbox([]);hasInbox=false
     if($('sheet').open)$('sheet').close()
     if(ticket){showJoin('连接码已使用、过期或电脑暂时离线。请在 Safari 重新生成。');return}
     if(e.code===4001){expired();return}

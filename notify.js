@@ -1,4 +1,18 @@
 'use strict'
+// Older relays put the conversation name in title. Keep the application
+// name in the title field and use one compact line for each preview.
+function compactLine(value,budget){
+  const text=typeof value==='string'?value.replace(/\s+/gu,' ').trim():''
+  const chars=typeof Intl.Segmenter==='function'?
+    Array.from(new Intl.Segmenter('zh',{granularity:'grapheme'}).segment(text),x=>x.segment):Array.from(text)
+  let width=0,cut=0
+  for(let i=0;i<chars.length;i++){
+    width+=/^[\x20-\x7e]$/.test(chars[i])?1:2
+    if(width<=budget-2)cut=i+1
+    if(width>budget)return chars.slice(0,cut).join('').trimEnd()+'…'
+  }
+  return text
+}
 self.addEventListener('install',event=>event.waitUntil(self.skipWaiting()))
 self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()))
 self.addEventListener('push',event=>{
@@ -6,10 +20,13 @@ self.addEventListener('push',event=>{
   try{info=event.data.json()||{}}catch{}
   const state=info.status
   const fallback={approval:'有操作等待审批，点此查看。',completed:'任务已完成，点此查看回复。',failed:'任务未完成，点此查看详情。',interrupted:'任务已停止。'}[state]||'任务状态已更新。'
-  const title=typeof info.title==='string'&&info.title.trim()?info.title.slice(0,120):'Pocket Codex'
-  const body=state==='completed'&&typeof info.body==='string'&&info.body.trim()?info.body.slice(0,340):fallback
+  const formatted=info.layout===2&&typeof info.body==='string'
+  const lines=formatted?info.body.split('\n'):[]
+  const name=compactLine(formatted?lines[0]:info.title,30)
+  const preview=compactLine(formatted?lines[1]:state==='completed'?info.body:'',32)
+  const body=[name,preview||fallback].filter(Boolean).join('\n')
   const target=/^[a-f0-9]{32}$/.test(info.target)?info.target:''
-  event.waitUntil(self.registration.showNotification(title,{body,data:{target}}))
+  event.waitUntil(self.registration.showNotification('Pocket Codex',{body,data:{target}}))
 })
 self.addEventListener('notificationclick',event=>{
   event.notification.close()
