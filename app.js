@@ -217,10 +217,34 @@ const rowNodes=new Map()
 const receiptKey='pc-seen-v1:'+location.pathname
 let seenReplies=new Map()
 try{seenReplies=new Map(JSON.parse(localStorage.getItem(receiptKey)||'[]'))}catch{}
+function saveReceipts(){
+  while(seenReplies.size>500)seenReplies.delete(seenReplies.keys().next().value)
+  try{localStorage.setItem(receiptKey,JSON.stringify([...seenReplies]))}catch{}
+}
+// Remember the last publication seen on this phone. Desktop read receipts
+// can disappear on restart, or change while the phone is suspended.
+function trackReplies(threads){
+  const initial=seenReplies.size===0
+  let changed=false
+  for(const t of threads){
+    if(!t.target||!Object.hasOwn(t,'published'))continue
+    const old=seenReplies.get(t.target)
+    if(old&&(!t.published||old.turn===t.published)){
+      if(old.baseline&&t.unread&&!old.pending){old.pending=true;changed=true}
+      continue
+    }
+    seenReplies.delete(t.target)
+    seenReplies.set(t.target,{turn:t.published,baseline:true,
+      pending:!!t.unread||!!(t.published&&!initial)})
+    changed=true
+  }
+  if(changed)saveReceipts()
+}
 function unreadReply(t){
-  if(!t.unread)return false
   const read=seenReplies.get(t.target)
-  return !read||read.turn!==t.published||!!(read.version&&t.readVersion&&read.version!==t.readVersion)
+  if(!read)return !!t.unread
+  if(!t.published)return !!(read.pending||t.unread)
+  return read.turn!==t.published||!!read.pending
 }
 function markVisibleReply(t){
   if(!t?.shownTurn||t.id!==current||activeView!=='chat'||document.hidden||!atBottom)return
@@ -228,13 +252,20 @@ function markVisibleReply(t){
   const target=t.target||row?.target
   if(!target)return
   const prev=seenReplies.get(target)
-  const version=row?.published===t.shownTurn?row.readVersion:null
-  if(prev?.turn===t.shownTurn&&(!version||prev.version===version))return
+  if(prev?.turn===t.shownTurn&&!prev.baseline&&!prev.pending)return
   seenReplies.delete(target)
-  seenReplies.set(target,{turn:t.shownTurn,version})
-  if(seenReplies.size>500)seenReplies.delete(seenReplies.keys().next().value)
-  try{localStorage.setItem(receiptKey,JSON.stringify([...seenReplies]))}catch{}
-  if(row?.published===t.shownTurn)rowNodes.get(t.id)?.classList.remove('unread')
+  seenReplies.set(target,{turn:t.shownTurn})
+  saveReceipts()
+  if(row?.published===t.shownTurn){
+    const node=rowNodes.get(t.id)
+    node?.classList.remove('unread')
+    node?.setAttribute('aria-label',row.title||'新对话')
+  }
+}
+function updateBackDot(){
+  const other=rowsData.some(row=>row.id!==current&&unreadReply(row))
+  $('back').classList.toggle('hasReplies',other)
+  $('back').setAttribute('aria-label',other?'返回对话列表，有未读回复':'返回对话列表')
 }
 const list=$('list'),home=$('home')
 const none=el('p','empty','')
@@ -260,7 +291,9 @@ function threadRow(t,indent=false){
   if(!b){
     b=el('button','thread','')
     b.type='button';b.dataset.id=t.id
-    b.append(el('span','threadName',''))
+    const dot=el('span','replyDot','')
+    dot.setAttribute('aria-hidden','true')
+    b.append(el('span','threadName',''),dot)
     b.onclick=()=>openChat(b.dataset.id)
     rowNodes.set(t.id,b)
   }
@@ -303,8 +336,10 @@ function renderList(data){
   if(holding){delayedList=data;return}
   delayedList=null
   const query=$('find').value.trim().toLowerCase(),top=home.scrollTop
+  const freshList=data!==sidebarData
   sidebarData=Array.isArray(data)?{threads:data}:data
   const {threads,projects=[],sections=[]}=sidebarData
+  if(freshList)trackReplies(threads)
   rowsData=threads
   const all=new Map(threads.filter(t=>t.id).map(t=>[t.id,t])),rest=new Map(all),primary=[]
   const matches=(t,group='')=>!query||[group,t.title,t.folder,t.id,labels[t.kind]].join(' ').toLowerCase().includes(query)
@@ -735,7 +770,7 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden)flushDraft(
 window.addEventListener('pagehide',flushDraft)
 async function checkDraft(){
   const id=current,epoch=draftEpoch
-  if(!syncOn(id)||!paired||busy||document.hidden||composing||reading||draftPoll||saving.has(id))return
+  if(!syncOn(id)||!paired||busy||document.hidden||foregroundProbe||composing||reading||draftPoll||saving.has(id))return
   if(dirty.has(id)){if(!conflicts.has(id)&&!draftTimer)await flushDraft();return}
   draftPoll=true
   try{
@@ -756,7 +791,7 @@ function updateInput(){
   let state=snapshot?.state,running=state==='running'
   const queue=state==='desktop'&&snapshot?.canQueue
   const writable=queue||['idle','unknown','changed'].includes(state)
-  $('input').disabled=busy||!paired||(!writable&&!running&&state!=='queued')
+  $('input').disabled=busy||(!paired&&!(current&&snapshot&&record&&!userClosed))||(!writable&&!running&&state!=='queued')
   $('send').setAttribute('aria-label',queue?'排队发送':'发送')
   $('send').hidden=running;$('stop').hidden=!running
   $('stop').disabled=busy||!paired
@@ -906,7 +941,7 @@ async function refresh(manual=false){
         if(manual)toast('对话已刷新')
       }
     }
-  }catch(e){if(paired&&viewVersion===route)toast(e.message)}finally{
+  }catch(e){if(paired&&session===ws&&viewVersion===route)toast(e.message)}finally{
     reading=false;$('refreshList').classList.remove('syncing')
     if(retryRead){retryRead=false;queueMicrotask(()=>refresh())}
   }
@@ -945,6 +980,8 @@ async function openChat(id){
     if(turn!==route||session!==ws||!paired)return
     if(!t?.id||id&&id!==t.id)throw Error('会话编号不匹配，请回到列表重试。')
     stopOpening();current=t.id;selectedThread=t.id;draftEpoch++;composing=false
+    updateBackDot()
+    try{if(t.target)sessionStorage.setItem('pc-open:'+pageURL,t.target)}catch{}
     if(!fromList)show('chat')
     composer.value=drafts.get(current)||'';resize();renderChat(t,true)
     if(fromList){enter(messages,0,5,145);edgeTip()}
@@ -963,6 +1000,7 @@ function goBack(fromSwipe=false){
   if(openingId!==null){busy=false;stopOpening()}
   else if(current){flushDraft();drafts.set(current,composer.value)}
   route++;draftEpoch++;composing=false;current='';snapshot=null;pendingRead=''
+  try{sessionStorage.removeItem('pc-open:'+pageURL)}catch{}
   show('home',fromSwipe);updateInput();refresh()
 }
 $('back').onclick=()=>goBack()
@@ -1073,7 +1111,10 @@ if(isPages&&'serviceWorker' in navigator){
     if(reg?.scope===pageURL)return latestWorker()
   }).catch(()=>{})
 }
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)followNotice()})
+window.addEventListener('hashchange',()=>{
+  const id=/^#notice=([a-f0-9]{32})$/.exec(location.hash)?.[1]
+  if(id){noticeId=id;history.replaceState(history.state,'',location.pathname);followNotice()}
+})
 const scan=isPages && /^pc3=([a-f0-9]{20,64})\.([\w-]{43})$/.exec(fragment)
 let raw=scan?scan[2]:isTunnel?fragment:'',gist=scan?scan[1]:'',record=null,connecting=false
 let lastURL='',candidate='',nextRead=0,latest=0,fetchError='',refreshAddress=false
@@ -1307,6 +1348,7 @@ function replyBanner(notice){
   if(!notice||!paired||document.hidden||activeView==='gate'||!$('pushToggle').classList.contains('on'))return
   if(!/^[a-f0-9]{24}$/.test(notice.key)||lastBanner===notice.key||!/^[a-f0-9]{32}$/.test(notice.target))return
   if(sessionStorageSafe('pc-last-banner')===notice.key)return
+  if(current&&notice.target!==snapshot?.target)refreshOtherReplies(true)
   const [title,body]=String(notice.body||'').split('\n')
   if(!title||!body)return
   lastBanner=notice.key
@@ -1502,6 +1544,10 @@ async function prepare(){
     if(record){
       gist=record.gist;latest=record.latest||0;homeSlot=standalone||!!record.homeSlot
       lastURL=await restoreRelay(record)
+      if(!noticeId&&homeSlot){
+        const target=sessionStorageSafe('pc-open:'+pageURL)
+        if(/^[a-f0-9]{32}$/.test(target))noticeId=target
+      }
     }
   }
   await connect()
@@ -1561,30 +1607,91 @@ function expired(){
   route++;pendingRead='';stopOpening();busy=false;rowsData=[];delayedList=null;rowNodes.clear();$('find').value='';$('clearFind').hidden=true
   sidebarData={threads:[]};selectedThread='';groupNodes.clear();folded.clear();expanded.clear();searchFolded.clear()
   noticeId='';seenReplies.clear();try{localStorage.removeItem(receiptKey)}catch{}
+  try{sessionStorage.removeItem('pc-open:'+pageURL)}catch{}
   $('replyBanner').hidden=true;shownReceipt=lastBanner='';phonePush={registered:false,worker:false}
   userClosed=true;paired=false;raw='';record=null;current='';snapshot=null;drafts.clear();picks.clear();prefs.clear();dirty.clear();conflicts.clear();versions.clear();clearTimeout(draftTimer);$('sheet').close();$('attachments').replaceChildren()
   $('entries').replaceChildren();$('activity').hidden=$('pendingBar').hidden=true;$('pendingText').textContent='';$('list').replaceChildren();$('input').value=''
   $('permission').querySelector('pre').textContent=''
   if(isPages){dbOp('del').catch(()=>{});$('joinHome').hidden=false;$('joinNow').disabled=false}status('未配对');gate('需要重新配对','配对已到期或被撤销。请扫描电脑上的新二维码。')
 }
-function resumeConnection(){
-  if(!document.hidden&&!userClosed&&!paired&&!connecting&&(!ws||ws.readyState===3))connect()
+let foregroundProbe=null,probeTimer=0,backgroundAt=0,fastRetry=false,yieldedSlot=false
+function clearProbe(){
+  clearTimeout(probeTimer);foregroundProbe=null
 }
-window.addEventListener('online',resumeConnection)
-window.addEventListener('pageshow',e=>{if(e.persisted)resumeConnection()})
+function resumeConnection(){
+  if(document.hidden||userClosed||connecting||paired||navigator.onLine===false)return
+  if(!ws||ws.readyState>=2)connect()
+}
+function syncForeground(){
+  if(document.hidden||userClosed||!paired)return
+  if(noticeId)followNotice()
+  else refresh()
+  pollInbox()
+  if(current){refreshOtherReplies(true);flushDraft()}
+}
+function wakePhone(){
+  if(document.hidden||navigator.onLine===false)return
+  if(yieldedSlot&&backgroundAt&&record){
+    yieldedSlot=false;userClosed=false
+  }
+  if(userClosed)return
+  const session=ws
+  if(!paired||!session||session.readyState!==1){
+    if(session&&session.readyState>=2&&session.pcDisconnect)session.pcDisconnect()
+    resumeConnection();return
+  }
+  if(foregroundProbe===session)return
+  foregroundProbe=session
+  // A suspended iOS socket may still report OPEN after the relay dropped it.
+  // Require a fresh authenticated reply. Never replay a send or an approval.
+  const before=session.pcReceived||0
+  probeTimer=setTimeout(()=>{
+    if(foregroundProbe!==session)return
+    clearProbe()
+    if(document.hidden||ws!==session||!paired)return
+    if((session.pcReceived||0)>before){syncForeground();return}
+    if(!busy&&!session.pcWriting?.()){
+      fastRetry=true;session.pcDisconnect?.()
+    }else wakePhone()
+  },3000)
+  ask({op:'ping'}).then(()=>{
+    if(foregroundProbe!==session||ws!==session)return
+    clearProbe();backgroundAt=0;syncForeground()
+  }).catch(()=>{if(ws===session&&foregroundProbe===session){clearProbe();resumeConnection()}})
+}
+function suspendPhone(){
+  if(!backgroundAt)backgroundAt=Date.now()
+  clearProbe()
+}
+window.addEventListener('online',wakePhone)
+window.addEventListener('pagehide',suspendPhone)
+window.addEventListener('pageshow',e=>{if(e.persisted)wakePhone()})
+window.addEventListener('focus',()=>{if(backgroundAt)wakePhone()})
+document.addEventListener('visibilitychange',()=>document.hidden?suspendPhone():wakePhone())
+let checkingOthers=false,checkedOthersAt=0
+async function refreshOtherReplies(force=false){
+  if(!paired||!current||document.hidden||busy||checkingOthers||(!force&&Date.now()-checkedOthersAt<15000))return
+  const session=ws
+  checkingOthers=true;checkedOthersAt=Date.now()
+  try{
+    const data=await ask({op:'list'})
+    if(session!==ws||!paired||!current||!Array.isArray(data.threads))return
+    renderList(data);updateBackDot()
+  }catch{}finally{checkingOthers=false}
+}
 async function connect(){
   clearTimeout(retryTimer)
   if(window.top!==window.self||connecting||ws&&ws.readyState<=1)return
   if(record&&record.until*1000<=Date.now()){expired();return}
   if(!record&&!ticket&&!validKey(raw)){if(isPages){showJoin();return}status('未配对');gate('连接你的电脑','请用手机相机扫描电脑上的配对二维码。');return}
   if(!window.crypto?.subtle){status('无法连接');gate('请使用系统浏览器','请在 Safari 或 Chrome 中打开完整的扫码链接。');return}
-  userClosed=false
+  userClosed=false;yieldedSlot=false
   if(navigator.onLine===false){
     status('网络离线')
     if(activeView==='gate')gate('手机网络已断开','网络恢复后会自动重新连接。',true)
     return
   }
-  status('连接中')
+  status(activeView==='gate'?'连接中':'同步中')
   $('retry').disabled=false
   if(activeView==='gate')gate('正在连接电脑','请保持电脑端程序运行。')
   connecting=true
@@ -1612,12 +1719,14 @@ async function connect(){
   let challenge='',seq=0,recv=0,chain=Promise.resolve(),reads=Promise.resolve(),pending=new Map()
   const socket=new WebSocket('wss://'+new URL(target).host+'/ws');ws=socket;socket.binaryType='arraybuffer'
   let authenticated=false
-  const timer=setTimeout(()=>{if(!authenticated)socket.close()},cached?8000:17000)
+  const timer=setTimeout(()=>{if(!authenticated)socket.pcDisconnect()},cached?8000:17000)
   ask=(msg)=>new Promise((resolve,reject)=>{
     if(socket.readyState!==1){reject(Error('连接已断开'));return}
     const n=seq++
-    const timeout=setTimeout(()=>{socket.close();reject(Error('响应超时，请先确认执行状态。'))},55000)
-    pending.set(n,{resolve,reject,timeout})
+    const timeout=setTimeout(()=>{pending.delete(n);reject(Error('响应超时，请先确认执行状态。'));socket.pcDisconnect()},55000)
+    // Draft updates carry a revision and are conflict-checked on resync.
+    const writing=!['read','list','ping','approvals','pushKey','models','draft'].includes(msg.op)
+    pending.set(n,{resolve,reject,timeout,writing})
     chain=chain.then(async()=>{
       const iv=crypto.getRandomValues(new Uint8Array(12))
       const enc=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:encoder.encode(challenge+'|in|'+n)},key,encoder.encode(JSON.stringify({...msg,seq:n})))
@@ -1654,9 +1763,19 @@ async function connect(){
         $('pushToggle').lastElementChild.textContent=info.subscribed?'任务通知已开启':'开启任务通知'
         paired=true;delay=1200;clearTimeout(timer);status('已连接',true);updateInput()
         if(info.subscribed)verifyPhoneSubscription(socket)
-        if(current){try{const list=await ask({op:'list'});if(!list.threads.some(t=>t.id===current))current=''}catch{current=''}}
+        backgroundAt=0;fastRetry=false
+        if(current){
+          const prior=current
+          try{
+            const list=await ask({op:'list'})
+            if(ws!==socket||!paired||prior!==current)return
+            renderList(list);updateBackDot()
+            if(!list.threads.some(t=>t.id===current)){current='';snapshot=null}
+          }catch{if(ws!==socket||!paired)return}
+        }
         if(ws!==socket||!paired)return
         if(activeView!==(current?'chat':'home'))show(current?'chat':'home')
+        if(current)flushDraft()
         await refresh();pollInbox()
         if(noticeId){await followNotice();return}
         if(pendingRead&&activeView==='home'&&!busy&&paired){
@@ -1671,27 +1790,41 @@ async function connect(){
       const buf=new Uint8Array(e.data)
       const dec=await crypto.subtle.decrypt({name:'AES-GCM',iv:buf.slice(0,12),additionalData:encoder.encode(challenge+'|out|'+recv++)},key,buf.slice(12))
       const d=JSON.parse(decoder.decode(dec)),p=pending.get(d.seq)
-      if(p){clearTimeout(p.timeout);pending.delete(d.seq);if(d.result.error)p.reject(Error(d.result.error));else p.resolve(d.result)}
+      if(p){socket.pcReceived=(socket.pcReceived||0)+1;clearTimeout(p.timeout);pending.delete(d.seq);if(d.result.error)p.reject(Error(d.result.error));else p.resolve(d.result)}
     }).catch(()=>socket.close())
   }
-  socket.onclose=e=>{
+  socket.pcWriting=()=>Array.from(pending.values()).some(p=>p.writing)
+  socket.pcDisconnect=()=>{
+    if(socket!==ws)return
+    try{socket.close()}catch{}
+    // Browsers can hold CLOSING for a long time after losing a network.
+    closeSession({code:1006})
+  }
+  const closeSession=socket.onclose=e=>{
     clearTimeout(timer)
     for(const p of pending.values()){clearTimeout(p.timeout);p.reject(Error('连接已断开，请在重连后确认任务状态。'))}
     pending.clear();if(ws!==socket)return
+    ws=null;clearProbe()
     if(userClosed)return
     if(openingId!==null){
       if(openingId&&activeView==='chat'&&!current)pendingRead=openingId
       route++;stopOpening();busy=false
       if(!current)show('home')
     }
-    expandTools(false);paired=false;stopThinkingClock();updateInput();status('已断开');drawInbox([]);hasInbox=false
+    expandTools(false);paired=false;stopThinkingClock();updateInput();status('同步中');drawInbox([]);hasInbox=false
     $('replyBanner').hidden=true
     if($('sheet').open)$('sheet').close()
     if(ticket){showJoin('连接码已使用、过期或电脑暂时离线。请在 Safari 重新生成。');return}
     if(e.code===4001){expired();return}
-    if(e.code===4002){userClosed=true;gate('另一页面已连接','同一入口已有页面连接。点下方按钮切回此页面。',true);return}
+    if(e.code===4002){
+      yieldedSlot=true;userClosed=true
+      if(!document.hidden)gate('另一页面已连接','同一入口已有页面连接。点下方按钮切回此页面。',true)
+      return
+    }
     if(e.code===4004){userClosed=true;gate('保存失败','请检查 Windows 本地应用数据目录的写入权限。');return}
     const offline=navigator.onLine===false
+    if(offline)status('网络离线')
+    else if(!authenticated)status('暂时离线')
     if(!authenticated&&!offline&&isPages&&record)refreshAddress=true
     const lookup=refreshAddress&&Date.now()>=nextRead
     if(activeView==='gate'){
@@ -1702,7 +1835,9 @@ async function connect(){
       else gate('暂时无法接通隧道','电脑可能离线，或隧道暂时不可用。将自动重试。',true)
     }
     if(!document.hidden&&!offline){
-      retryTimer=setTimeout(resumeConnection,lookup?250:delay);delay=Math.min(20000,delay*1.6)
+      const immediate=authenticated&&(fastRetry||backgroundAt>0)
+      fastRetry=false;backgroundAt=0
+      retryTimer=setTimeout(resumeConnection,immediate?0:lookup?250:delay);delay=Math.min(20000,delay*1.6)
     }
   }
 }
@@ -1713,8 +1848,9 @@ $('retry').onclick=()=>{
   }
   nextRead=0;connect()
 }
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!userClosed){if(!paired)resumeConnection();else{refresh();pollInbox()}}})
 setInterval(()=>{tick++;if(record&&record.until*1000<=Date.now()){if(ws)ws.close();expired();return}if(!paired||document.hidden||busy)return
+  if(foregroundProbe)return
+  if(current)refreshOtherReplies()
   if(noticeId){if(tick%3===0)followNotice();return}
   if(tick%2===0||current&&['desktop','running','unknown','queued'].includes(snapshot?.state))refresh()
 },1800)
