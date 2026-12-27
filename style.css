@@ -209,7 +209,8 @@ button:active{opacity:.8}
 #clearFind{flex:none;width:44px;height:44px}
 #clearFind svg{height:19px;width:19px}
 .homeActions{gap:4px 16px}
-#shareHome,#pushToggle{background:none;color:var(--accent);border-radius:0;padding:0 2px;gap:7px;font-size:13px;min-height:44px;margin:4px 0 0}
+#shareHome,#pushToggle,#pushCheck{background:none;color:var(--accent);border-radius:0;padding:0 2px;gap:7px;font-size:13px;min-height:44px;margin:4px 0 0}
+#pushCheck{color:var(--dim)}
 #pushToggle.on{background:none}
 #shareHome svg,#pushToggle svg{height:17px;width:17px}
 #saveTip{margin:5px 0 10px;padding:10px 12px}

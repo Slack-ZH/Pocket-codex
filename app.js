@@ -1038,6 +1038,29 @@ async function followNotice(){
   }catch{toast('连接恢复后将重试打开通知。')}
   finally{openingNotice=false}
 }
+const workerURL=new URL('notify.js?v=52',pageURL).href
+async function latestWorker(){
+  const reg=await navigator.serviceWorker.register(workerURL,{scope:'./',updateViaCache:'none'})
+  if(reg.scope!==pageURL)throw Error('通知地址不匹配。')
+  // Registration may resolve while an older worker is still active.
+  for(let i=0;i<80;i++){
+    if(reg.active?.scriptURL===workerURL&&reg.active.state==='activated')return reg
+    await new Promise(resolve=>setTimeout(resolve,100))
+  }
+  throw Error('通知组件正在更新，请稍后再试。')
+}
+function checkWorker(reg,test=false){
+  return new Promise((resolve,reject)=>{
+    const {port1,port2}=new MessageChannel()
+    const timeout=setTimeout(()=>{port1.close();reject(Error('通知组件未响应，请重新打开应用。'))},5000)
+    port1.onmessage=({data})=>{
+      clearTimeout(timeout);port1.close()
+      if(data?.version===52&&data.ok)resolve(true)
+      else reject(Error('未能显示预览，请检查通知权限。'))
+    }
+    reg.active.postMessage({type:'pocket-worker-check',test},[port2])
+  })
+}
 if(isPages&&'serviceWorker' in navigator){
   navigator.serviceWorker.addEventListener('message',e=>{
     if(e.data?.type==='pocket-notice-shown'&&/^[a-f0-9]{24}$/.test(e.data.receipt)){
@@ -1047,7 +1070,7 @@ if(isPages&&'serviceWorker' in navigator){
     noticeId=e.data.target;followNotice()
   })
   navigator.serviceWorker.getRegistration(pageURL).then(reg=>{
-    if(reg?.scope===pageURL)return navigator.serviceWorker.register('./notify.js?v=51',{scope:'./',updateViaCache:'none'})
+    if(reg?.scope===pageURL)return latestWorker()
   }).catch(()=>{})
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)followNotice()})
@@ -1296,7 +1319,7 @@ function replyBanner(notice){
 }
 function sessionStorageSafe(key){try{return sessionStorage.getItem(key)}catch{return null}}
 async function verifyPhoneSubscription(session){
-  if(!isPages||!standalone||!('serviceWorker' in navigator)||!('Notification' in window))return
+  if(!isPages||!homeSlot||!('serviceWorker' in navigator)||!('Notification' in window))return
   const enabled=()=>session===ws&&paired&&$('pushToggle').classList.contains('on')
   if(!enabled())return
   try{
@@ -1304,9 +1327,9 @@ async function verifyPhoneSubscription(session){
       $('pushToggle').lastElementChild.textContent='通知权限未开启'
       toast('请在系统设置中允许 Pocket Codex 发送通知。');return
     }
-    const reg=await navigator.serviceWorker.register('./notify.js?v=51',{scope:'./',updateViaCache:'none'})
+    const reg=await latestWorker()
     if(reg.scope!==pageURL||!enabled())return
-    phonePush.worker=!!reg.active
+    phonePush.worker=await checkWorker(reg)
     let sub=await reg.pushManager.getSubscription()
     if(!enabled())return
     const {key}=await ask({op:'pushKey'})
@@ -1335,7 +1358,7 @@ async function pollInbox(){
   inboxBusy=true
   const session=ws
   try{
-    const {pending,notice}=await ask({op:'approvals',pushVersion:51,surface:standalone?'home':'browser',
+    const {pending,notice}=await ask({op:'approvals',pushVersion:51,surface:homeSlot?'home':'browser',
       permission:window.Notification?.permission||'unknown',shown:shownReceipt,...phonePush})
     if(session!==ws||!paired||!Array.isArray(pending))return
     drawInbox(pending)
@@ -1484,6 +1507,22 @@ async function prepare(){
   await connect()
 }
 
+$('pushCheck').onclick=async()=>{
+  const button=$('pushCheck'),session=ws
+  if(!paired||!isPages||!$('pushToggle').classList.contains('on'))return
+  button.disabled=true;button.textContent='检查中…'
+  try{
+    if(window.Notification?.permission!=='granted')throw Error('请先允许主屏幕应用发送通知。')
+    const reg=await latestWorker()
+    if(!await reg.pushManager.getSubscription())throw Error('这台设备还没有订阅，请重新开启任务通知。')
+    if(!paired||session!==ws||!$('pushToggle').classList.contains('on'))return
+    await checkWorker(reg,true)
+    phonePush.worker=true
+    toast('已请求显示「通知检查 52」，请查看通知中心。')
+    pollInbox()
+  }catch(e){toast(e.name==='Error'?e.message:'检查失败，请确认网络连接后重试。')}
+  finally{button.disabled=false;button.textContent='检查通知'}
+}
 $('pushToggle').onclick=async()=>{
   const btn=$('pushToggle')
   if(!paired||!isPages||!pushAvailable)return
@@ -1493,14 +1532,15 @@ $('pushToggle').onclick=async()=>{
       await ask({op:'pushOff'})
       phonePush={registered:false,worker:false};$('replyBanner').hidden=true
       btn.classList.remove('on');btn.lastElementChild.textContent='开启任务通知'
+      $('pushCheck').hidden=true
       const reg=await navigator.serviceWorker?.getRegistration(pageURL)
       if(reg?.scope===pageURL)await (await reg.pushManager.getSubscription())?.unsubscribe()
       toast('已关闭任务通知。');return
     }
     if(!('serviceWorker' in navigator)||!('Notification' in window)||!('PushManager' in window))throw Error('此浏览器不支持推送。iPhone 请先添加到主屏幕，再从图标打开。')
     if(await Notification.requestPermission()!=='granted')throw Error('请在浏览器设置中允许通知。')
-    const reg=await navigator.serviceWorker.register('./notify.js?v=51',{scope:'./',updateViaCache:'none'})
-    await navigator.serviceWorker.ready
+    const reg=await latestWorker()
+    await checkWorker(reg)
     const {key}=await ask({op:'pushKey'})
     let sub=await reg.pushManager.getSubscription()
     if(sub&&encodeFile(new Uint8Array(sub.options.applicationServerKey)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')!==key){
@@ -1510,6 +1550,7 @@ $('pushToggle').onclick=async()=>{
     await ask({op:'pushOn',subscription:sub.toJSON()})
     phonePush={registered:true,worker:!!reg.active}
     btn.classList.add('on');btn.lastElementChild.textContent='任务通知已开启'
+    $('pushCheck').hidden=false
     toast('通知将显示任务名和回复预览。可在系统通知设置中隐藏锁屏预览。')
   }catch(e){toast(e.name==='Error'?e.message:'订阅失败，请检查浏览器通知权限和网络。')}
   finally{btn.disabled=false}
@@ -1608,6 +1649,7 @@ async function connect(){
         if(socket!==ws||socket.readyState!==1)return
         if(info.pushError)toast('上次任务通知发送失败，请检查网络或重新订阅。');enabled=info.features>=32;pushAvailable=!!info.push
         $('pushToggle').hidden=!pushAvailable
+        $('pushCheck').hidden=!pushAvailable||!info.subscribed||!isPages
         $('pushToggle').classList.toggle('on',!!info.subscribed)
         $('pushToggle').lastElementChild.textContent=info.subscribed?'任务通知已开启':'开启任务通知'
         paired=true;delay=1200;clearTimeout(timer);status('已连接',true);updateInput()

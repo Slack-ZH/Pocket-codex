@@ -15,24 +15,38 @@ function compactLine(value,budget){
 }
 self.addEventListener('install',event=>event.waitUntil(self.skipWaiting()))
 self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()))
-self.addEventListener('push',event=>{
-  let info={}
-  try{info=event.data.json()||{}}catch{}
+async function showReply(info){
   const state=info.status
   const fallback={approval:'有操作等待审批，点此查看。',completed:'任务已完成，点此查看回复。',failed:'任务未完成，点此查看详情。',interrupted:'任务已停止。'}[state]||'任务状态已更新。'
-  const formatted=info.layout===2&&typeof info.body==='string'
-  const lines=formatted?info.body.split('\n'):[]
+  const native=info.web_push===8030?info.notification:null
+  const text=info.layout===2&&typeof info.body==='string'?info.body:native?.body
+  const formatted=typeof text==='string'&&text.includes('\n')
+  const lines=formatted?text.split('\n'):[]
   const name=compactLine(formatted?lines[0]:info.title,30)
   const preview=compactLine(formatted?lines[1]:state==='completed'?info.body:'',32)
   const body=[name,preview||fallback].filter(Boolean).join('\n')
-  const target=/^[a-f0-9]{32}$/.test(info.target)?info.target:''
-  const receipt=/^[a-f0-9]{24}$/.test(info.receipt)?info.receipt:''
+  const dest=info.target||native?.data?.target,key=info.receipt||native?.data?.receipt
+  const target=/^[a-f0-9]{32}$/.test(dest)?dest:''
+  const receipt=/^[a-f0-9]{24}$/.test(key)?key:''
+  await self.registration.showNotification('Pocket Codex',{body,data:{target,receipt}})
+  if(!receipt)return
+  const pages=await self.clients.matchAll({type:'window',includeUncontrolled:true})
+  for(const page of pages)if(page.url.startsWith(self.registration.scope))
+    page.postMessage({type:'pocket-notice-shown',receipt})
+}
+self.addEventListener('push',event=>{
+  let info={}
+  try{info=event.data.json()||{}}catch{}
+  event.waitUntil(showReply(info))
+})
+self.addEventListener('message',event=>{
+  const port=event.ports[0]
+  if(!port||!event.source?.url?.startsWith(self.registration.scope)||event.data?.type!=='pocket-worker-check')return
   event.waitUntil((async()=>{
-    await self.registration.showNotification('Pocket Codex',{body,data:{target,receipt}})
-    if(!receipt)return
-    const pages=await self.clients.matchAll({type:'window',includeUncontrolled:true})
-    for(const page of pages)if(page.url.startsWith(self.registration.scope))
-      page.postMessage({type:'pocket-notice-shown',receipt})
+    try{
+      if(event.data.test===true)await showReply({layout:2,status:'completed',body:'通知检查 52\n这是回复预览。'})
+      port.postMessage({version:52,ok:true})
+    }catch{port.postMessage({version:52,ok:false})}
   })())
 })
 self.addEventListener('notificationclick',event=>{
