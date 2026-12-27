@@ -1040,11 +1040,14 @@ async function followNotice(){
 }
 if(isPages&&'serviceWorker' in navigator){
   navigator.serviceWorker.addEventListener('message',e=>{
+    if(e.data?.type==='pocket-notice-shown'&&/^[a-f0-9]{24}$/.test(e.data.receipt)){
+      shownReceipt=e.data.receipt;return
+    }
     if(e.data?.type!=='pocket-notice'||!/^[a-f0-9]{32}$/.test(e.data.target))return
     noticeId=e.data.target;followNotice()
   })
   navigator.serviceWorker.getRegistration(pageURL).then(reg=>{
-    if(reg?.scope===pageURL)return navigator.serviceWorker.register('./notify.js?v=50',{scope:'./',updateViaCache:'none'})
+    if(reg?.scope===pageURL)return navigator.serviceWorker.register('./notify.js?v=51',{scope:'./',updateViaCache:'none'})
   }).catch(()=>{})
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)followNotice()})
@@ -1276,14 +1279,67 @@ $('inbox').onclick=()=>{
   if(current){flushDraft();drafts.set(current,composer.value)}
   openChat(row.id)
 }
+let shownReceipt='',lastBanner='',bannerTimer=0,phonePush={registered:false,worker:false}
+function replyBanner(notice){
+  if(!notice||!paired||document.hidden||activeView==='gate'||!$('pushToggle').classList.contains('on'))return
+  if(!/^[a-f0-9]{24}$/.test(notice.key)||lastBanner===notice.key||!/^[a-f0-9]{32}$/.test(notice.target))return
+  if(sessionStorageSafe('pc-last-banner')===notice.key)return
+  const [title,body]=String(notice.body||'').split('\n')
+  if(!title||!body)return
+  lastBanner=notice.key
+  try{sessionStorage.setItem('pc-last-banner',lastBanner)}catch{}
+  const btn=$('replyBanner')
+  writeText(btn.querySelector('strong'),title);writeText(btn.querySelector('span'),body)
+  btn.onclick=()=>{btn.hidden=true;noticeId=notice.target;followNotice()}
+  btn.hidden=false;clearTimeout(bannerTimer)
+  bannerTimer=setTimeout(()=>{btn.hidden=true},6000)
+}
+function sessionStorageSafe(key){try{return sessionStorage.getItem(key)}catch{return null}}
+async function verifyPhoneSubscription(session){
+  if(!isPages||!standalone||!('serviceWorker' in navigator)||!('Notification' in window))return
+  const enabled=()=>session===ws&&paired&&$('pushToggle').classList.contains('on')
+  if(!enabled())return
+  try{
+    if(Notification.permission!=='granted'){
+      $('pushToggle').lastElementChild.textContent='通知权限未开启'
+      toast('请在系统设置中允许 Pocket Codex 发送通知。');return
+    }
+    const reg=await navigator.serviceWorker.register('./notify.js?v=51',{scope:'./',updateViaCache:'none'})
+    if(reg.scope!==pageURL||!enabled())return
+    phonePush.worker=!!reg.active
+    let sub=await reg.pushManager.getSubscription()
+    if(!enabled())return
+    const {key}=await ask({op:'pushKey'})
+    if(!enabled())return
+    if(sub&&sub.options.applicationServerKey&&encodeFile(new Uint8Array(sub.options.applicationServerKey)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')!==key)
+      throw Error('订阅密钥已变化，请关闭任务通知后重新开启。')
+    if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:bytes(key)})
+    if(!enabled())return
+    await ask({op:'pushOn',subscription:sub.toJSON()})
+    if(!enabled())return
+    phonePush.registered=!!sub
+    $('pushToggle').lastElementChild.textContent='任务通知已开启'
+    if(typeof reg.getNotifications==='function'){
+      const last=(await reg.getNotifications()).filter(n=>/^[a-f0-9]{24}$/.test(n.data?.receipt)).at(-1)
+      if(last&&!shownReceipt)shownReceipt=last.data.receipt
+    }
+  }catch(e){
+    if(enabled()&&!phonePush.registered){
+      $('pushToggle').lastElementChild.textContent='通知需要重新开启'
+      toast('没有核实这台手机的推送订阅，请关闭任务通知后重新开启。')
+    }
+  }
+}
 async function pollInbox(){
   if(!paired||!hasInbox||inboxBusy||document.hidden||busy)return
   inboxBusy=true
   const session=ws
   try{
-    const {pending}=await ask({op:'approvals'})
+    const {pending,notice}=await ask({op:'approvals',pushVersion:51,surface:standalone?'home':'browser',
+      permission:window.Notification?.permission||'unknown',shown:shownReceipt,...phonePush})
     if(session!==ws||!paired||!Array.isArray(pending))return
     drawInbox(pending)
+    replyBanner(notice)
     if(current&&(pending.find(r=>r.id===current)?.key||'')!==(snapshot?.approval?.key||''))refresh()
   }catch{}finally{inboxBusy=false}
 }
@@ -1435,6 +1491,7 @@ $('pushToggle').onclick=async()=>{
   try{
     if(btn.classList.contains('on')){
       await ask({op:'pushOff'})
+      phonePush={registered:false,worker:false};$('replyBanner').hidden=true
       btn.classList.remove('on');btn.lastElementChild.textContent='开启任务通知'
       const reg=await navigator.serviceWorker?.getRegistration(pageURL)
       if(reg?.scope===pageURL)await (await reg.pushManager.getSubscription())?.unsubscribe()
@@ -1442,7 +1499,7 @@ $('pushToggle').onclick=async()=>{
     }
     if(!('serviceWorker' in navigator)||!('Notification' in window)||!('PushManager' in window))throw Error('此浏览器不支持推送。iPhone 请先添加到主屏幕，再从图标打开。')
     if(await Notification.requestPermission()!=='granted')throw Error('请在浏览器设置中允许通知。')
-    const reg=await navigator.serviceWorker.register('./notify.js?v=50',{scope:'./',updateViaCache:'none'})
+    const reg=await navigator.serviceWorker.register('./notify.js?v=51',{scope:'./',updateViaCache:'none'})
     await navigator.serviceWorker.ready
     const {key}=await ask({op:'pushKey'})
     let sub=await reg.pushManager.getSubscription()
@@ -1451,6 +1508,7 @@ $('pushToggle').onclick=async()=>{
     }
     if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:bytes(key)})
     await ask({op:'pushOn',subscription:sub.toJSON()})
+    phonePush={registered:true,worker:!!reg.active}
     btn.classList.add('on');btn.lastElementChild.textContent='任务通知已开启'
     toast('通知将显示任务名和回复预览。可在系统通知设置中隐藏锁屏预览。')
   }catch(e){toast(e.name==='Error'?e.message:'订阅失败，请检查浏览器通知权限和网络。')}
@@ -1462,6 +1520,7 @@ function expired(){
   route++;pendingRead='';stopOpening();busy=false;rowsData=[];delayedList=null;rowNodes.clear();$('find').value='';$('clearFind').hidden=true
   sidebarData={threads:[]};selectedThread='';groupNodes.clear();folded.clear();expanded.clear();searchFolded.clear()
   noticeId='';seenReplies.clear();try{localStorage.removeItem(receiptKey)}catch{}
+  $('replyBanner').hidden=true;shownReceipt=lastBanner='';phonePush={registered:false,worker:false}
   userClosed=true;paired=false;raw='';record=null;current='';snapshot=null;drafts.clear();picks.clear();prefs.clear();dirty.clear();conflicts.clear();versions.clear();clearTimeout(draftTimer);$('sheet').close();$('attachments').replaceChildren()
   $('entries').replaceChildren();$('activity').hidden=$('pendingBar').hidden=true;$('pendingText').textContent='';$('list').replaceChildren();$('input').value=''
   $('permission').querySelector('pre').textContent=''
@@ -1552,6 +1611,7 @@ async function connect(){
         $('pushToggle').classList.toggle('on',!!info.subscribed)
         $('pushToggle').lastElementChild.textContent=info.subscribed?'任务通知已开启':'开启任务通知'
         paired=true;delay=1200;clearTimeout(timer);status('已连接',true);updateInput()
+        if(info.subscribed)verifyPhoneSubscription(socket)
         if(current){try{const list=await ask({op:'list'});if(!list.threads.some(t=>t.id===current))current=''}catch{current=''}}
         if(ws!==socket||!paired)return
         if(activeView!==(current?'chat':'home'))show(current?'chat':'home')
@@ -1583,6 +1643,7 @@ async function connect(){
       if(!current)show('home')
     }
     expandTools(false);paired=false;stopThinkingClock();updateInput();status('已断开');drawInbox([]);hasInbox=false
+    $('replyBanner').hidden=true
     if($('sheet').open)$('sheet').close()
     if(ticket){showJoin('连接码已使用、过期或电脑暂时离线。请在 Safari 重新生成。');return}
     if(e.code===4001){expired();return}

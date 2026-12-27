@@ -26,7 +26,14 @@ self.addEventListener('push',event=>{
   const preview=compactLine(formatted?lines[1]:state==='completed'?info.body:'',32)
   const body=[name,preview||fallback].filter(Boolean).join('\n')
   const target=/^[a-f0-9]{32}$/.test(info.target)?info.target:''
-  event.waitUntil(self.registration.showNotification('Pocket Codex',{body,data:{target}}))
+  const receipt=/^[a-f0-9]{24}$/.test(info.receipt)?info.receipt:''
+  event.waitUntil((async()=>{
+    await self.registration.showNotification('Pocket Codex',{body,data:{target,receipt}})
+    if(!receipt)return
+    const pages=await self.clients.matchAll({type:'window',includeUncontrolled:true})
+    for(const page of pages)if(page.url.startsWith(self.registration.scope))
+      page.postMessage({type:'pocket-notice-shown',receipt})
+  })())
 })
 self.addEventListener('notificationclick',event=>{
   event.notification.close()
