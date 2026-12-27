@@ -213,6 +213,28 @@ let rowsData=[], delayedList=null, releaseTimer=0, holding=false
 let sidebarData={threads:[]},selectedThread=''
 const groupNodes=new Map(),folded=new Set(),expanded=new Set(),searchFolded=new Set()
 const rowNodes=new Map()
+const receiptKey='pc-seen-v1:'+location.pathname
+let seenReplies=new Map()
+try{seenReplies=new Map(JSON.parse(localStorage.getItem(receiptKey)||'[]'))}catch{}
+function unreadReply(t){
+  if(!t.unread)return false
+  const read=seenReplies.get(t.target)
+  return !read||read.turn!==t.published||!!(read.version&&t.readVersion&&read.version!==t.readVersion)
+}
+function markVisibleReply(t){
+  if(!t?.shownTurn||t.id!==current||activeView!=='chat'||document.hidden||!atBottom)return
+  const row=rowsData.find(x=>x.id===t.id)
+  const target=t.target||row?.target
+  if(!target)return
+  const prev=seenReplies.get(target)
+  const version=row?.published===t.shownTurn?row.readVersion:null
+  if(prev?.turn===t.shownTurn&&(!version||prev.version===version))return
+  seenReplies.delete(target)
+  seenReplies.set(target,{turn:t.shownTurn,version})
+  if(seenReplies.size>500)seenReplies.delete(seenReplies.keys().next().value)
+  try{localStorage.setItem(receiptKey,JSON.stringify([...seenReplies]))}catch{}
+  if(row?.published===t.shownTurn)rowNodes.get(t.id)?.classList.remove('unread')
+}
 const list=$('list'),home=$('home')
 const none=el('p','empty','')
 function subtitle(t){
@@ -243,6 +265,8 @@ function threadRow(t,indent=false){
   }
   b.dataset.kind=t.kind
   b.classList.toggle('nested',indent)
+  b.classList.toggle('unread',unreadReply(t))
+  b.setAttribute('aria-label',(t.title||'新对话')+(unreadReply(t)?'，有未读回复':''))
   b.setAttribute('aria-current',String(selectedThread===t.id))
   b.title=[t.title,subtitle(t),ago(t.time)].join(' · ')
   writeText(b.firstElementChild,t.title||'新对话')
@@ -289,19 +313,24 @@ function renderList(data){
     if(query&&!visible.length&&!name.toLowerCase().includes(query))return
     if(!project&&!visible.length)return
     const closed=query?searchFolded:folded,open=!closed.has(key)
-    primary.push(groupNode(key,project?'projectRow':'groupTitle',name,()=>{
+    const head=groupNode(key,project?'projectRow':'groupTitle',name,()=>{
       if(closed.has(key))closed.delete(key);else closed.add(key)
       redraw()
-    },open))
+    },open)
+    head.classList.toggle('unread',!open&&visible.some(unreadReply))
+    primary.push(head)
     if(!open)return
     if(!visible.length)primary.push(groupNode('empty:'+key,'projectEmpty','暂无聊天'))
     const limit=project?5:10,full=query||expanded.has(key)||key.startsWith('section:')
     for(const t of full?visible:visible.slice(0,limit))primary.push(threadRow(t,project))
-    if(!query&&!key.startsWith('section:')&&visible.length>limit)
-      primary.push(groupNode('more:'+key,'moreRows',full?'收起':'显示更多（'+(visible.length-limit)+'）',()=>{
+    if(!query&&!key.startsWith('section:')&&visible.length>limit){
+      const more=groupNode('more:'+key,'moreRows',full?'收起':'显示更多（'+(visible.length-limit)+'）',()=>{
         if(expanded.has(key))expanded.delete(key);else expanded.add(key)
         redraw()
-      },!!full))
+      },!!full)
+      more.classList.toggle('unread',!full&&visible.slice(limit).some(unreadReply))
+      primary.push(more)
+    }
   }
   for(const s of [...sections].sort((a,b)=>Number(b.pinned)-Number(a.pinned))){
     const items=[]
@@ -817,7 +846,9 @@ function renderChat(t,first=false){
   taskUI(t)
   updateInput()
   if(atBottom&&(first||hash!==previousHash||prevState!==t.state)){messages.scrollTop=messages.scrollHeight;$('jumpEnd').hidden=true}
+  markVisibleReply(t)
 }
+messages.addEventListener('scroll',()=>{if(messages.scrollHeight-messages.scrollTop-messages.clientHeight<30)markVisibleReply(snapshot)},{passive:true})
 let ask=async()=>{throw Error('尚未连接')}
 let retryRead=false
 async function refresh(manual=false){
@@ -952,6 +983,34 @@ const isPages=/^[a-z0-9-]+\.github\.io$/i.test(location.hostname)
 const isTunnel=/^[a-z0-9-]+\.trycloudflare\.com$/i.test(location.hostname)
 const fragment=location.hash.slice(1)
 if(fragment)history.replaceState(null,'',location.pathname)
+let noticeId=/^notice=([a-f0-9]{32})$/.exec(fragment)?.[1]||'',openingNotice=false
+async function followNotice(){
+  if(!noticeId||openingNotice||!paired||busy||document.hidden)return
+  const target=noticeId,session=ws
+  openingNotice=true
+  try{
+    const data=await ask({op:'list'})
+    if(session!==ws||!paired||busy||target!==noticeId||document.hidden)return
+    const found=data.threads.find(t=>t.target===target)
+    noticeId=''
+    if(!found){toast('当前账号找不到这条对话。');return}
+    if(current===found.id){refresh();return}
+    if(current){flushDraft();drafts.set(current,composer.value)}
+    if(activeView==='home')renderList(data)
+    await openChat(found.id)
+  }catch{toast('连接恢复后将重试打开通知。')}
+  finally{openingNotice=false}
+}
+if(isPages&&'serviceWorker' in navigator){
+  navigator.serviceWorker.addEventListener('message',e=>{
+    if(e.data?.type!=='pocket-notice'||!/^[a-f0-9]{32}$/.test(e.data.target))return
+    noticeId=e.data.target;followNotice()
+  })
+  navigator.serviceWorker.getRegistration(pageURL).then(reg=>{
+    if(reg?.scope===pageURL)return reg.update()
+  }).catch(()=>{})
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)followNotice()})
 const scan=isPages && /^pc3=([a-f0-9]{20,64})\.([\w-]{43})$/.exec(fragment)
 let raw=scan?scan[2]:isTunnel?fragment:'',gist=scan?scan[1]:'',record=null,connecting=false
 let lastURL='',candidate='',nextRead=0,latest=0,fetchError='',refreshAddress=false
@@ -1356,7 +1415,7 @@ $('pushToggle').onclick=async()=>{
     if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:bytes(key)})
     await ask({op:'pushOn',subscription:sub.toJSON()})
     btn.classList.add('on');btn.lastElementChild.textContent='任务通知已开启'
-    toast('有待审批操作或手机任务结束时会提醒你，通知不含聊天和命令。')
+    toast('通知将显示任务名和回复预览。可在系统通知设置中隐藏锁屏预览。')
   }catch(e){toast(e.name==='Error'?e.message:'订阅失败，请检查浏览器通知权限和网络。')}
   finally{btn.disabled=false}
 }
@@ -1365,6 +1424,7 @@ function expired(){
   resetAddress()
   route++;pendingRead='';stopOpening();busy=false;rowsData=[];delayedList=null;rowNodes.clear();$('find').value='';$('clearFind').hidden=true
   sidebarData={threads:[]};selectedThread='';groupNodes.clear();folded.clear();expanded.clear();searchFolded.clear()
+  noticeId='';seenReplies.clear();try{localStorage.removeItem(receiptKey)}catch{}
   userClosed=true;paired=false;raw='';record=null;current='';snapshot=null;drafts.clear();picks.clear();prefs.clear();dirty.clear();conflicts.clear();versions.clear();clearTimeout(draftTimer);$('sheet').close();$('attachments').replaceChildren()
   $('entries').replaceChildren();$('activity').hidden=$('pendingBar').hidden=true;$('pendingText').textContent='';$('list').replaceChildren();$('input').value=''
   $('permission').querySelector('pre').textContent=''
@@ -1459,6 +1519,7 @@ async function connect(){
         if(ws!==socket||!paired)return
         if(activeView!==(current?'chat':'home'))show(current?'chat':'home')
         await refresh();pollInbox()
+        if(noticeId){await followNotice();return}
         if(pendingRead&&activeView==='home'&&!busy&&paired){
           const desired=pendingRead;pendingRead=''
           if(rowsData.some(t=>t.id===desired))openChat(desired)
@@ -1514,6 +1575,7 @@ $('retry').onclick=()=>{
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!userClosed){if(!paired)resumeConnection();else{refresh();pollInbox()}}})
 setInterval(()=>{tick++;if(record&&record.until*1000<=Date.now()){if(ws)ws.close();expired();return}if(!paired||document.hidden||busy)return
+  if(noticeId){if(tick%3===0)followNotice();return}
   if(tick%2===0||current&&['desktop','running','unknown','queued'].includes(snapshot?.state))refresh()
 },1800)
 prepare().catch(()=>gate('连接失败','请重新扫码或使用系统浏览器打开。',true))

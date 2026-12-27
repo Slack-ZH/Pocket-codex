@@ -491,3 +491,8 @@ pre{background:var(--code);color:var(--ink);font-size:14px;tab-size:2}
 #list button:active,#list .thread.pressed{background:var(--press)}
 #list button:focus-visible,#refreshList:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 @media(hover:hover){#list button:hover{background:var(--wash)}}
+#list .unread::after{
+  content:"";display:block;position:static;flex:0 0 9px;width:9px;height:9px;
+  border-radius:50%;background:#1684ff;transform:none;margin-inline:3px 2px
+}
+#list :is(.projectRow,.groupTitle).unread svg:last-child{display:none}
