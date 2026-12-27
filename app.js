@@ -209,12 +209,11 @@ function ago(ts){
 }
 const labels={desktop:'电脑原对话',mobile:'手机新建',cli:'命令行',exec:'命令行任务',fork:'分叉',other:'其他会话'}
 // Preserve the target under a finger, including across a server reorder.
-let historyOpen=false, rowsData=[], delayedList=null, releaseTimer=0, holding=false
+let rowsData=[], delayedList=null, releaseTimer=0, holding=false
+let sidebarData={threads:[]},selectedThread=''
+const groupNodes=new Map(),folded=new Set(),expanded=new Set(),searchFolded=new Set()
 const rowNodes=new Map()
 const list=$('list'),home=$('home')
-const secondary=document.createElement('details'),moreSummary=el('summary','','')
-secondary.append(moreSummary)
-secondary.ontoggle=()=>{if(secondary.isConnected&&!$('find').value)historyOpen=secondary.open}
 const none=el('p','empty','')
 function subtitle(t){
   return [labels[t.kind],t.folder,t.id?.slice(-6)].filter(Boolean).join(' · ')
@@ -233,25 +232,20 @@ function glyph(path){
   svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true')
   line.setAttribute('d',path);svg.append(line);return svg
 }
-function threadRow(t){
+function threadRow(t,indent=false){
   let b=rowNodes.get(t.id)
   if(!b){
     b=el('button','thread','')
     b.type='button';b.dataset.id=t.id
-    const icon=el('span','typeIcon',''),text=el('span','summary',''),tail=el('span','tail','')
-    text.append(el('b','',''),el('small','',''))
-    tail.append(el('time','',''),glyph(rowIcons.chevron));b.append(icon,text,tail)
+    b.append(el('span','threadName',''))
     b.onclick=()=>openChat(b.dataset.id)
     rowNodes.set(t.id,b)
   }
-  const [icon,summary,tail]=b.children
-  if(b.dataset.kind!==t.kind){
-    b.dataset.kind=t.kind;icon.replaceChildren(glyph(rowIcons[t.kind]||rowIcons.cli))
-    icon.setAttribute('aria-label',labels[t.kind]||labels.other)
-  }
-  writeText(summary.firstElementChild,t.title||'新对话')
-  writeText(summary.lastElementChild,[t.folder||labels[t.kind],t.id.slice(-6)].join('  ·  '))
-  writeText(tail.firstElementChild,ago(t.time))
+  b.dataset.kind=t.kind
+  b.classList.toggle('nested',indent)
+  b.setAttribute('aria-current',String(selectedThread===t.id))
+  b.title=[t.title,subtitle(t),ago(t.time)].join(' · ')
+  writeText(b.firstElementChild,t.title||'新对话')
   return b
 }
 // Only move existing rows whose order actually changed. Never detach an unchanged button.
@@ -263,26 +257,68 @@ function patchRows(parent,nodes,start=0){
   }
   while(parent.children.length>i)parent.lastElementChild.remove()
 }
-function renderList(threads){
-  if(holding){delayedList=threads;return}
+function groupNode(key,type,label,click=null,open=true){
+  let node=groupNodes.get(key)
+  if(!node){
+    node=el(click?'button':type==='groupTitle'?'h2':'p',type,'')
+    if(click)node.type='button'
+    if(type==='projectRow')node.append(glyph('M3 16V6a2 2 0 0 1 2-2h4l2.5 2.5H19a2 2 0 0 1 2 2V10M3 18l2.2-7.1a1 1 0 0 1 1-.7h15a.8.8 0 0 1 .8 1l-2.1 7.1a2 2 0 0 1-2 1.5H5a2 2 0 0 1-2-1.8Z'))
+    node.append(el('span','groupName',''))
+    if(click&&type!=='moreRows')node.append(glyph(rowIcons.chevron))
+    groupNodes.set(key,node)
+  }
+  writeText(node.querySelector('.groupName'),label)
+  if(click){
+    node.onclick=click
+    node.setAttribute('aria-expanded',String(open))
+  }
+  return node
+}
+function renderList(data){
+  if(holding){delayedList=data;return}
   delayedList=null
   const query=$('find').value.trim().toLowerCase(),top=home.scrollTop
+  sidebarData=Array.isArray(data)?{threads:data}:data
+  const {threads,projects=[],sections=[]}=sidebarData
   rowsData=threads
-  const primary=[],extra=[],ids=new Set()
-  for(const t of threads){
-    if(!t.id||ids.has(t.id))continue
-    ids.add(t.id)
-    if(query&&![t.title,t.folder,t.id,labels[t.kind]].join(' ').toLowerCase().includes(query))continue
-    const row=threadRow(t)
-    if(['exec','fork','cli'].includes(t.kind))extra.push(row)
-    else primary.push(row)
+  const all=new Map(threads.filter(t=>t.id).map(t=>[t.id,t])),rest=new Map(all),primary=[]
+  const matches=(t,group='')=>!query||[group,t.title,t.folder,t.id,labels[t.kind]].join(' ').toLowerCase().includes(query)
+  const redraw=()=>{holding=false;renderList(delayedList||sidebarData)}
+  function group(key,name,items,project=false){
+    const visible=items.filter(t=>matches(t,name))
+    if(query&&!visible.length&&!name.toLowerCase().includes(query))return
+    if(!project&&!visible.length)return
+    const closed=query?searchFolded:folded,open=!closed.has(key)
+    primary.push(groupNode(key,project?'projectRow':'groupTitle',name,()=>{
+      if(closed.has(key))closed.delete(key);else closed.add(key)
+      redraw()
+    },open))
+    if(!open)return
+    if(!visible.length)primary.push(groupNode('empty:'+key,'projectEmpty','暂无聊天'))
+    const limit=project?5:10,full=query||expanded.has(key)||key.startsWith('section:')
+    for(const t of full?visible:visible.slice(0,limit))primary.push(threadRow(t,project))
+    if(!query&&!key.startsWith('section:')&&visible.length>limit)
+      primary.push(groupNode('more:'+key,'moreRows',full?'收起':'显示更多（'+(visible.length-limit)+'）',()=>{
+        if(expanded.has(key))expanded.delete(key);else expanded.add(key)
+        redraw()
+      },!!full))
   }
-  for(const key of rowNodes.keys())if(!ids.has(key))rowNodes.delete(key)
-  if(extra.length){
-    writeText(moreSummary,'分叉与命令行（'+extra.length+'）')
-    patchRows(secondary,extra,1)
-    secondary.open=!!query||historyOpen;primary.push(secondary)
+  for(const s of [...sections].sort((a,b)=>Number(b.pinned)-Number(a.pinned))){
+    const items=[]
+    for(const id of s.ids||[])if(rest.has(id)){items.push(rest.get(id));rest.delete(id)}
+    group('section:'+s.id,s.pinned?'置顶':s.name,items)
   }
+  const byProject=new Map(projects.map(p=>[p.id,[]])),loose=[],tools=[]
+  for(const t of rest.values()){
+    if(t.kind==='exec'||t.kind==='cli')tools.push(t)
+    else (byProject.get(t.projectId)||loose).push(t)
+  }
+  const folders=projects.filter(p=>!query||p.name.toLowerCase().includes(query)||byProject.get(p.id).some(t=>matches(t,p.name)))
+  if(folders.length)primary.push(groupNode('projects','groupTitle','项目'))
+  for(const p of folders)group('project:'+p.id,p.name,byProject.get(p.id),true)
+  group('chats','聊天',loose)
+  group('tools','命令行任务',tools)
+  for(const key of rowNodes.keys())if(!all.has(key))rowNodes.delete(key)
   if(!primary.length){
     writeText(none,query?'没有匹配的对话，试试项目名或编号。':'还没有对话，点右上角开始吧。');primary.push(none)
   }
@@ -351,10 +387,11 @@ home.addEventListener('scroll',()=>{
   holding=true;finishPress()
 },{passive:true})
 $('find').oninput=()=>{
+  searchFolded.clear()
   if(!pressed)holding=false
   $('clearFind').hidden=!$('find').value
   home.scrollTop=0
-  renderList(delayedList||rowsData)
+  renderList(delayedList||sidebarData)
 }
 $('find').onkeydown=e=>{
   if(e.isComposing)return
@@ -782,10 +819,13 @@ function renderChat(t,first=false){
   if(atBottom&&(first||hash!==previousHash||prevState!==t.state)){messages.scrollTop=messages.scrollHeight;$('jumpEnd').hidden=true}
 }
 let ask=async()=>{throw Error('尚未连接')}
-async function refresh(){
-  if(reading||busy||!paired||document.hidden)return
+let retryRead=false
+async function refresh(manual=false){
+  if(busy||!paired||document.hidden)return
+  if(reading){retryRead=true;return}
   reading=true
   const id=current,viewVersion=route,session=ws
+  if(manual)$('refreshList').classList.add('syncing')
   try{
     if(id){
       const epoch=draftEpoch,t=await ask({op:'read',id})
@@ -793,10 +833,17 @@ async function refresh(){
       if(viewVersion===route&&session===ws&&id===current&&!busy&&t.id===id)renderChat(t)
     }else{
       const r=await ask({op:'list'})
-      if(viewVersion===route&&session===ws&&!current&&!busy)renderList(r.threads)
+      if(viewVersion===route&&session===ws&&!current&&!busy){
+        renderList(r)
+        if(manual)toast('对话已刷新')
+      }
     }
-  }catch(e){if(paired&&viewVersion===route)toast(e.message)}finally{reading=false}
+  }catch(e){if(paired&&viewVersion===route)toast(e.message)}finally{
+    reading=false;$('refreshList').classList.remove('syncing')
+    if(retryRead){retryRead=false;queueMicrotask(()=>refresh())}
+  }
 }
+$('refreshList').onclick=()=>{if(!paired){resumeConnection();return}refresh(true)}
 let route=0,openingId=null,pendingRead='',openTimer=0
 function stopOpening(){
   clearTimeout(openTimer);openingId=null
@@ -829,7 +876,7 @@ async function openChat(id){
     const t=await ask(id?{op:'read',id}:{op:'new'})
     if(turn!==route||session!==ws||!paired)return
     if(!t?.id||id&&id!==t.id)throw Error('会话编号不匹配，请回到列表重试。')
-    stopOpening();current=t.id;draftEpoch++;composing=false
+    stopOpening();current=t.id;selectedThread=t.id;draftEpoch++;composing=false
     if(!fromList)show('chat')
     composer.value=drafts.get(current)||'';resize();renderChat(t,true)
     if(fromList){enter(messages,0,5,145);edgeTip()}
@@ -928,7 +975,7 @@ function edgeTip(){
     if(localStorage.getItem('pocket-edge-tip-37'))return
     localStorage.setItem('pocket-edge-tip-37','1')
   }catch{}
-  toast('从屏幕左侧或右侧边缘向内滑，返回最近对话')
+  toast('从屏幕左侧或右侧边缘向内滑，返回对话列表')
 }
 function safariHistory(){
   return !standalone&&(navigator.standalone===false||/iPhone|iPad|iPod/.test(navigator.userAgent)||
@@ -1317,6 +1364,7 @@ $('pushToggle').onclick=async()=>{
 function expired(){
   resetAddress()
   route++;pendingRead='';stopOpening();busy=false;rowsData=[];delayedList=null;rowNodes.clear();$('find').value='';$('clearFind').hidden=true
+  sidebarData={threads:[]};selectedThread='';groupNodes.clear();folded.clear();expanded.clear();searchFolded.clear()
   userClosed=true;paired=false;raw='';record=null;current='';snapshot=null;drafts.clear();picks.clear();prefs.clear();dirty.clear();conflicts.clear();versions.clear();clearTimeout(draftTimer);$('sheet').close();$('attachments').replaceChildren()
   $('entries').replaceChildren();$('activity').hidden=$('pendingBar').hidden=true;$('pendingText').textContent='';$('list').replaceChildren();$('input').value=''
   $('permission').querySelector('pre').textContent=''
@@ -1466,6 +1514,6 @@ $('retry').onclick=()=>{
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!userClosed){if(!paired)resumeConnection();else{refresh();pollInbox()}}})
 setInterval(()=>{tick++;if(record&&record.until*1000<=Date.now()){if(ws)ws.close();expired();return}if(!paired||document.hidden||busy)return
-  if(current&&(['desktop','running','unknown','queued'].includes(snapshot?.state)||tick%2===0)||tick%6===0)refresh()
+  if(tick%2===0||current&&['desktop','running','unknown','queued'].includes(snapshot?.state))refresh()
 },1800)
 prepare().catch(()=>gate('连接失败','请重新扫码或使用系统浏览器打开。',true))

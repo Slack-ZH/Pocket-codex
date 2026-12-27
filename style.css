@@ -461,3 +461,33 @@ pre{background:var(--code);color:var(--ink);font-size:14px;tab-size:2}
   .paletteOption svg{position:absolute;right:4px;top:4px;box-shadow:0 0 0 2px var(--sheet)}
   .paletteSample{padding-inline:8px}
 }
+
+/* A compact desktop-style sidebar, using the phone's chosen palette. */
+#home .homeTitle{gap:8px;margin-bottom:12px}
+#home .homeTitle h1{font-size:23px;letter-spacing:-.5px;margin-right:auto}
+#refreshList{width:40px;height:40px;padding:0;border-radius:50%;color:var(--dim)}
+#refreshList svg{width:19px;height:19px}
+#refreshList:active{background:var(--wash)}
+#refreshList.syncing svg{animation:listSync .7s linear infinite}
+@keyframes listSync{to{transform:rotate(360deg)}}
+#list{padding-bottom:16px;overflow-anchor:none}
+#list .groupTitle,#list .projectRow,#list .thread,#list .projectEmpty,#list .moreRows{
+  box-sizing:border-box;display:flex;align-items:center;justify-content:flex-start;
+  width:100%;min-width:0;min-height:40px;margin:0;gap:9px;padding:0 8px;
+  font:400 15.5px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  color:var(--ink);background:transparent;border:0;border-radius:10px;text-align:left
+}
+#list .groupTitle{margin-top:17px;min-height:35px;font-size:14px;font-weight:600;color:var(--dim)}
+#list .groupTitle:first-child{margin-top:4px}
+#list .groupName,#list .threadName{display:block;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#list .projectRow{font-weight:500;margin-top:3px}
+#list .projectRow svg{flex:none;width:18px;height:18px;stroke-width:1.55}
+#list :is(.projectRow,.groupTitle) svg:last-child{width:15px;height:15px;color:var(--dim);opacity:.65}
+#list [aria-expanded=true] svg:last-child{transform:rotate(90deg)}
+#list .thread:before,#list .thread:after{display:none}
+#list .thread.nested,#list .projectEmpty,#list .projectRow~.moreRows{padding-left:35px}
+#list .projectEmpty,#list .moreRows{color:var(--dim);font-size:14px;min-height:36px}
+#list .thread[aria-current=true]{background:var(--wash)}
+#list button:active,#list .thread.pressed{background:var(--press)}
+#list button:focus-visible,#refreshList:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+@media(hover:hover){#list button:hover{background:var(--wash)}}
