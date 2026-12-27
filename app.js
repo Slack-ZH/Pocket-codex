@@ -217,6 +217,9 @@ const rowNodes=new Map()
 const receiptKey='pc-seen-v1:'+location.pathname
 let seenReplies=new Map()
 try{seenReplies=new Map(JSON.parse(localStorage.getItem(receiptKey)||'[]'))}catch{}
+// Before v54 only explicitly viewed threads were stored, with a "version"
+// field. Their absence cannot tell us when the other threads last changed.
+let listEstablished=[...seenReplies.values()].some(r=>r&&!Object.hasOwn(r,'version'))
 function saveReceipts(){
   while(seenReplies.size>500)seenReplies.delete(seenReplies.keys().next().value)
   try{localStorage.setItem(receiptKey,JSON.stringify([...seenReplies]))}catch{}
@@ -224,7 +227,6 @@ function saveReceipts(){
 // Remember the last publication seen on this phone. Desktop read receipts
 // can disappear on restart, or change while the phone is suspended.
 function trackReplies(threads){
-  const initial=seenReplies.size===0
   let changed=false
   for(const t of threads){
     if(!t.target||!Object.hasOwn(t,'published'))continue
@@ -235,10 +237,10 @@ function trackReplies(threads){
     }
     seenReplies.delete(t.target)
     seenReplies.set(t.target,{turn:t.published,baseline:true,
-      pending:!!t.unread||!!(t.published&&!initial)})
+      pending:!!t.unread||!!(t.published&&(old||listEstablished))})
     changed=true
   }
-  if(changed)saveReceipts()
+  if(changed){listEstablished=true;saveReceipts()}
 }
 function unreadReply(t){
   const read=seenReplies.get(t.target)
@@ -1627,7 +1629,7 @@ function expired(){
   resetAddress()
   route++;pendingRead='';stopOpening();busy=false;rowsData=[];delayedList=null;rowNodes.clear();$('find').value='';$('clearFind').hidden=true
   sidebarData={threads:[]};selectedThread='';groupNodes.clear();folded.clear();expanded.clear();searchFolded.clear()
-  noticeId='';seenReplies.clear();try{localStorage.removeItem(receiptKey)}catch{}
+  noticeId='';seenReplies.clear();listEstablished=false;try{localStorage.removeItem(receiptKey)}catch{}
   try{sessionStorage.removeItem('pc-open:'+pageURL)}catch{}
   $('replyBanner').hidden=true;shownReceipt=lastBanner='';phonePush={registered:false,worker:false}
   userClosed=true;paired=false;raw='';record=null;current='';snapshot=null;drafts.clear();picks.clear();prefs.clear();dirty.clear();conflicts.clear();versions.clear();clearTimeout(draftTimer);$('sheet').close();$('attachments').replaceChildren()
