@@ -299,6 +299,7 @@ function threadRow(t,indent=false){
   }
   b.dataset.kind=t.kind
   b.classList.toggle('nested',indent)
+  b.classList.toggle('waiting',pendingRead===t.id)
   b.classList.toggle('unread',unreadReply(t))
   b.setAttribute('aria-label',(t.title||'新对话')+(unreadReply(t)?'，有未读回复':''))
   b.setAttribute('aria-current',String(selectedThread===t.id))
@@ -948,12 +949,32 @@ async function refresh(manual=false){
 }
 $('refreshList').onclick=()=>{if(!paired){resumeConnection();return}refresh(true)}
 let route=0,openingId=null,pendingRead='',openTimer=0
+function selectAfterSync(id=''){
+  rowNodes.get(pendingRead)?.classList.remove('waiting')
+  pendingRead=id
+  if(id)rowNodes.get(id)?.classList.add('waiting')
+}
+function openSelection(){
+  if(!pendingRead||!paired||busy||document.hidden||activeView!=='home'||noticeId)return false
+  const id=pendingRead
+  selectAfterSync()
+  if(!rowsData.some(t=>t.id===id)){toast('这条对话不在当前账号的最近列表中。');return false}
+  openChat(id)
+  return true
+}
 function stopOpening(){
   clearTimeout(openTimer);openingId=null
   $('opening').hidden=true;$('chat').classList.remove('loadingThread');$('chat').removeAttribute('aria-busy')
 }
 async function openChat(id){
   if(busy)return
+  if(id&&activeView==='home'&&!userClosed&&(!paired||foregroundProbe)){
+    // Keep the list interactive while iOS checks a resumed connection.
+    // Only a read is deferred, and the most recent tap wins.
+    selectAfterSync(pendingRead===id?'':id)
+    if(!paired)resumeConnection()
+    return
+  }
   if(!paired){
     if(id&&!userClosed){
       pendingRead=id;status('正在重连');toast('连接恢复后将打开这条对话。');connect()
@@ -961,7 +982,7 @@ async function openChat(id){
     return
   }
   const turn=++route,fromList=activeView==='home',old=current,session=ws
-  pendingRead='';busy=true;openingId=id
+  selectAfterSync();busy=true;openingId=id
   const t0=rowsData.find(t=>t.id===id)||inboxItems.find(t=>t.id===id)
   if(fromList){
     $('title').firstElementChild.textContent=t0?.title||(id?'打开对话':'新对话')
@@ -1622,10 +1643,10 @@ function resumeConnection(){
   if(document.hidden||userClosed||connecting||paired||navigator.onLine===false)return
   if(!ws||ws.readyState>=2)connect()
 }
-function syncForeground(){
+function syncForeground(refreshed=false){
   if(document.hidden||userClosed||!paired)return
   if(noticeId)followNotice()
-  else refresh()
+  else if(!openSelection()&&!refreshed)refresh()
   pollInbox()
   if(current){refreshOtherReplies(true);flushDraft()}
 }
@@ -1649,15 +1670,18 @@ function wakePhone(){
     if(foregroundProbe!==session)return
     clearProbe()
     if(document.hidden||ws!==session||!paired)return
-    if((session.pcReceived||0)>before){syncForeground();return}
-    if(!busy&&!session.pcWriting?.()){
+    if((session.pcReceived||0)>before){backgroundAt=0;syncForeground(refreshed);return}
+    if((!busy||openingId)&&!session.pcWriting?.()){
       fastRetry=true;session.pcDisconnect?.()
     }else wakePhone()
-  },3000)
+  },session.pcWriting?.()||busy?3000:1400)
+  const refreshed=!busy&&!reading&&!noticeId&&!pendingRead
   ask({op:'ping'}).then(()=>{
     if(foregroundProbe!==session||ws!==session)return
-    clearProbe();backgroundAt=0;syncForeground()
+    clearProbe();backgroundAt=0;syncForeground(refreshed)
   }).catch(()=>{if(ws===session&&foregroundProbe===session){clearProbe();resumeConnection()}})
+  // Queue the read behind the ping without waiting for another round trip.
+  if(refreshed)refresh()
 }
 function suspendPhone(){
   if(!backgroundAt)backgroundAt=Date.now()
@@ -1778,11 +1802,7 @@ async function connect(){
         if(current)flushDraft()
         await refresh();pollInbox()
         if(noticeId){await followNotice();return}
-        if(pendingRead&&activeView==='home'&&!busy&&paired){
-          const desired=pendingRead;pendingRead=''
-          if(rowsData.some(t=>t.id===desired))openChat(desired)
-          else toast('这条对话不在当前账号的最近列表中。')
-        }
+        if(socket===ws)openSelection()
       }).catch(()=>socket.close())
       return
     }
