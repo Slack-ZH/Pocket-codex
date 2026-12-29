@@ -164,7 +164,7 @@ $('drawerGuide').onclick=()=>{
   body.append(list)
 }
 $('drawerReload').onclick=()=>{closeDrawer();setTimeout(()=>location.reload(),230)}
-$('drawerAbout').onclick=()=>{const body=sheet('关于 Pocket Codex');body.append(el('p','modelNote','网页版 64'),el('p','modelNote','用于查看 Codex 对话、发送消息、接收任务状态和通知。'))}
+$('drawerAbout').onclick=()=>{const body=sheet('关于 Pocket Codex');body.append(el('p','modelNote','网页版 65'),el('p','modelNote','用于查看 Codex 对话、发送消息、接收任务状态和通知。'))}
 function setPalette(choice){
   const name=paintPalette(choice)
   $('palette').setAttribute('aria-label','配色设置，当前为'+paletteNames[name])
@@ -206,7 +206,10 @@ function enter(node,dx=0,dy=0,ms=218){
 function show(name,fromSwipe=false){
   const prev=activeView
   if(name!=='home'&&drawerOpen)closeDrawer()
-  if(name!=='chat')stopThinkingClock()
+  if(name!=='chat'){
+    stopThinkingClock()
+    if(prev==='chat'){clearReplyMedia();lastHash=''}
+  }
   resetEdge()
   if(prev!=='chat'&&name==='chat')rememberChat()
   if(prev==='chat'&&name!=='chat')leaveChatEntry()
@@ -685,20 +688,37 @@ function encodeFile(b){
   for(let i=0;i<b.length;i+=8192)s+=String.fromCharCode(...b.subarray(i,i+8192))
   return btoa(s)
 }
+// ask() serializes encryption and WebSocket writes. Reserve each offset and
+// enqueue its request synchronously, without waiting a full RTT per chunk.
+async function transferWindow(size,step,width,send){
+  let next=0,failure
+  async function worker(){
+    while(!failure&&next<size){
+      const offset=next;next+=step
+      try{await send(offset)}catch(e){failure??=e}
+    }
+  }
+  await Promise.all(Array.from({length:Math.min(width,Math.ceil(size/step))},worker))
+  if(failure)throw failure
+}
 async function transfer(id,files,keys){
   const total=files.reduce((a,b)=>a+b.size,0)
+  const session=ws
   let sent=0
   for(const f of files){
     progress('正在上传 '+f.name)
+    const bytes=new Uint8Array(await f.arrayBuffer())
+    if(session!==ws||!paired)throw Error('连接已变化，请重新发送。')
     const {key}=await ask({op:'uploadStart',id,name:f.name,size:f.size})
     if(!key)throw Error('电脑端需要升级后才能发送附件。')
     keys.push(key)
-    for(let i=0;i<f.size;i+=49152){
-      const part=new Uint8Array(await f.slice(i,i+49152).arrayBuffer())
+    await transferWindow(f.size,49152,10,async i=>{
+      if(session!==ws||!paired)throw Error('连接已变化，请重新发送。')
+      const part=bytes.subarray(i,i+49152)
       const r=await ask({op:'uploadChunk',id,key,offset:i,data:encodeFile(part)})
       if(r.offset!==i+part.length)throw Error('传输中断，请重新发送。')
       sent+=part.length;progress('上传中 · '+Math.round(sent/total*100)+'%')
-    }
+    })
   }
 }
 function sheet(title){
@@ -934,34 +954,165 @@ $('outputs').onclick=()=>{
     b.onclick=()=>preview(f,current);body.append(b)
   }
 }
+const imageKinds=new Set(['image/jpeg','image/png','image/webp','image/gif'])
+const fileKinds={pdf:'application/pdf',zip:'application/zip',docx:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xlsx:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',pptx:'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  heic:'image/heic',heif:'image/heif',mp3:'audio/mpeg',wav:'audio/wav',m4a:'audio/mp4'}
+const inlineImages=new Map()
+let imageQueue=[],imageJobs=0
+function clearReplyMedia(keep=new Set(),disconnect=true){
+  for(const [key,entry] of inlineImages)if(!keep.has(key)){
+    if(entry.url)URL.revokeObjectURL(entry.url)
+    inlineImages.delete(key)
+  }
+  imageQueue=imageQueue.filter(card=>card.isConnected&&keep.has(card.file.key))
+  if(disconnect&&!keep.size)imageObserver?.disconnect()
+}
+async function readOutput(file,id,active,progress=()=>{}){
+  const session=ws,step=262144,size=file.size
+  if(!Number.isSafeInteger(size)||size<0||size>64*1024*1024)throw Error('文件过大，请在电脑端打开。')
+  let received=0,kind=''
+  const parts=[]
+  await transferWindow(Math.max(1,size),step,3,async offset=>{
+    if(!active()||current!==id||!paired||session!==ws)throw Error('连接已变化，点按重试。')
+    const r=await ask({op:'download',key:file.key,id,offset})
+    if(!active()||current!==id||session!==ws)throw Error('已停止读取。')
+    if(r.offset!==offset||r.size!==size)throw Error('文件已变更，请刷新。')
+    if(!offset)kind=r.kind
+    const binary=atob(r.data)
+    if(binary.length!==Math.min(step,size-offset))throw Error('文件传输中断。')
+    const bytes=new Uint8Array(binary.length)
+    for(let j=0;j<binary.length;j++)bytes[j]=binary.charCodeAt(j)
+    parts[offset/step]=bytes
+    received+=bytes.length;progress(Math.round(received/Math.max(1,size)*100))
+  })
+  const type=imageKinds.has(kind)||kind==='text/plain'||kind==='application/pdf'?kind:
+    fileKinds[file.name.split('.').pop().toLowerCase()]||'application/octet-stream'
+  return new File(parts,file.name,{type})
+}
+function inlineSource(file,id){
+  let entry=inlineImages.get(file.key)
+  if(!entry){
+    entry={};inlineImages.set(file.key,entry)
+    const active=()=>inlineImages.get(file.key)===entry&&current===id&&activeView==='chat'
+    entry.ready=readOutput(file,id,active).then(data=>{
+      if(!active())throw Error('已停止预览。')
+      if(imageKinds.has(data.type))entry.url=URL.createObjectURL(data)
+      return data
+    }).catch(e=>{if(active())inlineImages.delete(file.key);throw e})
+  }
+  return entry
+}
+function pumpImages(){
+  while(imageJobs<2&&imageQueue.length){
+    const card=imageQueue.shift()
+    if(!card.nearby||!card.isConnected||card.thread!==current||activeView!=='chat')continue
+    const info=card.querySelector('small:last-child'),img=card.querySelector('img')
+    info.textContent='加载中…';imageJobs++
+    const entry=inlineSource(card.file,current)
+    entry.ready.then(()=>{
+      if(!card.nearby||!card.isConnected||card.thread!==current)return
+      if(!entry.url)throw Error()
+      img.onerror=()=>{img.hidden=true;info.textContent='点按下载'}
+      img.src=entry.url;img.hidden=false;info.textContent='查看原图'
+    }).catch(()=>{info.textContent='点按查看'}).finally(()=>{imageJobs--;pumpImages()})
+  }
+}
+const imageObserver=window.IntersectionObserver?new IntersectionObserver(entries=>{
+  for(const e of entries){
+    const card=e.target
+    card.nearby=e.isIntersecting
+    if(e.isIntersecting){
+      if(!imageQueue.includes(card))imageQueue.push(card)
+    }else{
+      const img=card.querySelector('img')
+      img.hidden=true;img.removeAttribute('src')
+    }
+  }
+  // Release offscreen originals and decoded pixels on long, image-heavy threads.
+  const visible=new Set(Array.from($('entries').querySelectorAll('.replyFile')).filter(c=>c.nearby).map(c=>c.file.key))
+  if(inlineImages.size>5)clearReplyMedia(visible,false)
+  pumpImages()
+},{root:messages,rootMargin:'100px 0px'}):null
+function outputCard(file,id){
+  const card=el('button','replyFile',''),image=/\.(png|jpe?g|webp|gif)$/i.test(file.name)
+  card.type='button';card.file=file;card.thread=id
+  card.setAttribute('aria-label','预览和保存 '+file.name)
+  if(image&&file.size<=8*1024*1024&&imageObserver){
+    const img=el('img','','');img.alt=file.name;img.hidden=true;img.decoding='async'
+    const frame=el('span','replyFrame','')
+    frame.append(img);card.append(frame);imageObserver.observe(card)
+  }
+  const meta=el('span','replyMeta','')
+  meta.append(glyph(image?'M3 4h18v16H3zM3 16l6-6 5 5 3-3 4 4M15 8h1':'M5 3h9l5 5v13H5zM14 3v6h5M8 13h8M8 17h6'),
+    el('span','',file.name),el('small','',sizeLabel(file.size)),el('small','',image?'查看原图':'预览 / 保存'))
+  card.append(meta);card.onclick=()=>preview(file,id)
+  return card
+}
+function appendReply(part,text,m,t){
+  if(m.role!=='bot'||!t.files?.length){part.append(text);return}
+  const refs=new Map((m.fileRefs||[]).map(r=>[r.link,r.key]))
+  let pos=0
+  for(const match of text.matchAll(/!?\[[^\]\n]{0,250}\]\((<[^>\n]{1,700}>|(?:[^()\n]|\([^()\n]{0,200}\)){1,700})\)/g)){
+    let file=t.files.find(f=>f.key===refs.get(match[0]))
+    // Legacy relays only return names. Never guess between duplicate names.
+    if(!file&&t.legacyFiles&&!match[1].includes('://')){
+      try{
+        const name=decodeURIComponent(match[1].replace(/^<|>$/g,'')).split(/[\\/]/).pop()
+        const matches=t.files.filter(f=>f.name===name)
+        if(matches.length===1)file=matches[0]
+      }catch{}
+    }
+    if(!file)continue
+    part.append(text.slice(pos,match.index),outputCard(file,t.id))
+    pos=match.index+match[0].length
+  }
+  part.append(text.slice(pos))
+}
+function saveControls(body,data,heading){
+  const image=imageKinds.has(data.type),payload={files:[data]}
+  let share=false
+  try{share=!!navigator.share&&navigator.canShare?.(payload)}catch{}
+  const actions=el('div','saveActions','')
+  if(share){
+    const button=el('button','solid',image?'保存图片 / 分享':'存储到文件 / 分享')
+    button.type='button'
+    button.onclick=async()=>{
+      try{await navigator.share(payload)}
+      catch(e){if(e.name!=='AbortError')heading.textContent='系统分享不可用，请点下载。'}
+    }
+    actions.append(button)
+  }
+  const save=el('a',share?'saveDirect':'solid',image?'下载原图':'下载文件')
+  save.href=downloadURL;save.download=data.name
+  actions.append(save);body.append(actions)
+  if(image)body.append(el('p','modelNote',share?'在分享菜单中选择「存储图像」，也可以长按图片保存。':'长按图片可打开系统菜单，或下载原图。'))
+}
 async function preview(file,id){
   const body=sheet(file.name),heading=el('p','','正在读取…')
+  const active=()=>heading.isConnected&&$('sheet').open&&id===current
   body.append(heading)
   try{
-    let offset=0,kind,parts=[]
-    do{
-      const r=await ask({op:'download',key:file.key,id,offset})
-      if(!heading.isConnected||!$('sheet').open)return
-      if(r.offset!==offset||r.size!==file.size||r.size>12582912)throw Error('文件已变更，请刷新。')
-      if(!offset)kind=r.kind
-      const bytes=Uint8Array.from(atob(r.data),c=>c.charCodeAt(0))
-      if(!bytes.length&&file.size)throw Error('文件传输中断。')
-      parts.push(bytes);offset+=bytes.length;heading.textContent='读取中 '+Math.round(offset/Math.max(file.size,1)*100)+'%'
-    }while(offset<file.size)
-    const blob=new Blob(parts,{type:kind})
-    downloadURL=URL.createObjectURL(blob)
+    const data=await (inlineImages.get(file.key)?.ready||readOutput(file,id,active,n=>heading.textContent='读取中 '+n+'%'))
+    if(!active())return
+    downloadURL=URL.createObjectURL(data)
     heading.textContent=sizeLabel(file.size)
-    if(['image/jpeg','image/png','image/webp','image/gif'].includes(kind)){
-      const img=el('img','','');img.alt=file.name;img.src=downloadURL;body.append(img)
-    }else if(kind==='text/plain'){
-      const text=await blob.slice(0,200000).text()
-      if(!heading.isConnected)return
+    if(imageKinds.has(data.type)){
+      const img=el('img','originalImage','');img.alt=file.name;img.src=downloadURL;body.append(img)
+      img.onerror=()=>{img.remove();heading.textContent='无法预览，可以下载原图。'}
+    }else if(data.type==='text/plain'){
+      const text=await data.slice(0,200000).text()
+      if(!active())return
       body.append(el('pre','',text+(file.size>200000?'\n…仅预览前 200 KB':'')))
-    }else if(kind==='application/pdf'){
+    }else if(data.type==='application/pdf'){
       const open=el('a','solid','打开 PDF 预览');open.href=downloadURL;open.target='_blank';open.rel='noopener noreferrer';body.append(open)
-    }else heading.textContent+=' · 请下载后用本机应用打开'
-    const save=el('a','solid','下载到本机');save.href=downloadURL;save.download=file.name;body.append(save)
-  }catch(e){heading.textContent=e.message}
+    }
+    saveControls(body,data,heading)
+  }catch(e){
+    if(!active())return
+    heading.textContent=e.message
+    const retry=el('button','solid','重新读取');retry.onclick=()=>preview(file,id);body.append(retry)
+  }
 }
 $('stopPC').onclick=()=>{if(snapshot?.sharedTurn&&confirm('确定停止电脑端正在执行的这轮任务？'))act('stopDesktop',{turn:snapshot.sharedTurn})}
 
@@ -1136,22 +1287,30 @@ function renderChat(t,first=false){
   $('title').firstElementChild.textContent=t.title;$('title').lastElementChild.textContent=subtitle(t)
   original.hidden=!t.originalId
   if(first){atBottom=true;$('jumpEnd').hidden=true;$('bottom').scrollTop=0;$('tools').scrollLeft=0}
-  const previousHash=lastHash,hash=JSON.stringify(t.items)
+  const previousHash=lastHash,hash=JSON.stringify([t.items,t.files])
+  const fileHash=JSON.stringify(t.files||[])
+  t.legacyFiles=!t.items.some(m=>m.fileRefs!==undefined)
   if(first||hash!==lastHash){
     lastHash=hash
     const prior=first?[]:Array.from(log.children)
+    clearReplyMedia(first?new Set():new Set((t.files||[]).map(f=>f.key)))
     if(first)log.replaceChildren()
     for(let i=0;i<t.items.length;i++){
       const m=t.items[i],old=prior[i],cls='msg '+m.role
-      if(old&&old.className===cls&&old.messageText===m.text)continue
-      const part=el('div',cls,'');part.messageText=m.text
+      const refs=m.role==='bot'?(t.legacyFiles?fileHash:JSON.stringify(m.fileRefs)):''
+      if(old&&old.className===cls&&old.messageText===m.text&&old.refs===refs)continue
+      if(old)old.querySelectorAll('.replyFile').forEach(c=>imageObserver?.unobserve(c))
+      const part=el('div',cls,'');part.messageText=m.text;part.refs=refs
       m.text.split(/\x60\x60\x60/).forEach((s,k)=>{
         if(k%2)part.append(el('pre','',s.replace(/^[\w+-]*\n/,'').trimEnd()))
-        else part.append(document.createTextNode(s))
+        else appendReply(part,s,m,t)
       })
       if(old)old.replaceWith(part);else log.append(part)
     }
-    while(log.children.length>t.items.length)log.lastElementChild.remove()
+    while(log.children.length>t.items.length){
+      log.lastElementChild.querySelectorAll('.replyFile').forEach(c=>imageObserver?.unobserve(c))
+      log.lastElementChild.remove()
+    }
   }
   const a=t.approval
   $('permission').hidden=!a
