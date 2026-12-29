@@ -78,7 +78,7 @@ document.addEventListener('touchcancel',()=>{drawerTouch=null},{passive:true,cap
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&drawerOpen){e.preventDefault();closeDrawer()}})
 $('drawerScrim').onclick=closeDrawer
 $('drawerRefresh').onclick=()=>{if(!paired){resumeConnection();return}refresh(true)}
-$('drawerReconnect').onclick=()=>{userClosed=false;if(paired){wakePhone();refresh(true)}else resumeConnection()}
+$('drawerReconnect').onclick=()=>{if(paired){wakePhone();refresh(true)}else retryConnection()}
 $('drawerNotifications').onclick=()=>{$('pushToggle').click();setTimeout(syncDrawer,80)}
 $('drawerNotificationCheck').onclick=()=>{$('pushCheck').click();syncDrawer()}
 $('drawerAppearance').onclick=()=>{$('palette').click()}
@@ -164,7 +164,7 @@ $('drawerGuide').onclick=()=>{
   body.append(list)
 }
 $('drawerReload').onclick=()=>{closeDrawer();setTimeout(()=>location.reload(),230)}
-$('drawerAbout').onclick=()=>{const body=sheet('关于 Pocket Codex');body.append(el('p','modelNote','网页版 63'),el('p','modelNote','用于查看 Codex 对话、发送消息、接收任务状态和通知。'))}
+$('drawerAbout').onclick=()=>{const body=sheet('关于 Pocket Codex');body.append(el('p','modelNote','网页版 64'),el('p','modelNote','用于查看 Codex 对话、发送消息、接收任务状态和通知。'))}
 function setPalette(choice){
   const name=paintPalette(choice)
   $('palette').setAttribute('aria-label','配色设置，当前为'+paletteNames[name])
@@ -1391,7 +1391,7 @@ let lastURL='',candidate='',nextRead=0,latest=0,fetchError='',refreshAddress=fal
 const validRelay=url=>typeof url==='string'&&/^https:\/\/[a-z0-9-]{1,63}\.trycloudflare\.com$/.test(url)
 function resetAddress(){
   lastURL=candidate=fetchError='';refreshAddress=false
-  latest=nextRead=blockedUntil=limitedAttempts=0
+  latest=nextRead=blockedUntil=limitedAttempts=lookupFailures=0
   clearTimeout(retryTimer)
 }
 const standalone=!!navigator.standalone||matchMedia('(display-mode: standalone)').matches
@@ -1755,7 +1755,7 @@ async function remember(info){
   if(info.deviceId)$('saveTip').textContent=saved?'设备已关联，配对有效期与主设备相同。':'配对未保存，请使用普通浏览模式重新连接。'
   $('saveTip').hidden=false
 }
-let blockedUntil=0,limitedAttempts=0
+let blockedUntil=0,limitedAttempts=0,lookupFailures=0
 function addressError(r){
   const now=Date.now(),remaining=r.headers.get('x-ratelimit-remaining')
   const reset=Number(r.headers.get('x-ratelimit-reset'))*1000
@@ -1776,7 +1776,7 @@ async function discover(box){
     if(lastURL)return lastURL
     throw Error(fetchError||'等待重试，请稍后再试。')
   }
-  candidate='';nextRead=Date.now()+70000
+  candidate=''
   const abort=new AbortController(),to=setTimeout(()=>abort.abort(),12000)
   try{
     const r=await fetch('https://api.github.com/gists/'+gist+'?pc='+Date.now(),{signal:abort.signal,credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',cache:'no-store'})
@@ -1799,6 +1799,9 @@ async function discover(box){
     }catch{throw Error('无法验证地址，可能已撤销配对。请确认电脑显示地址已更新。')}
     if(!validRelay(doc.url)||doc.until!==(record?.until||0)||!Number.isSafeInteger(doc.at)||doc.at<Date.now()-31*86400000||doc.at>Date.now()+300000||doc.at<latest)throw Error('地址已过期或不匹配，请检查设备时间和配对。')
     latest=doc.at;candidate=doc.url;fetchError=''
+    // A relay may still be starting when its old address is returned.
+    // Only a completed WebSocket handshake confirms a working route.
+    nextRead=Date.now()+Math.min(70000,5000*2**Math.min(lookupFailures++,4))
     if(record&&(record.latest||0)<latest){
       record.latest=latest;delete record.relay
       if(lastURL!==candidate)lastURL=''
@@ -1806,6 +1809,9 @@ async function discover(box){
     }
     return doc.url
   }catch(e){
+    if(Date.now()>=blockedUntil){
+      nextRead=Date.now()+Math.min(70000,3000*2**Math.min(lookupFailures++,5))
+    }
     fetchError=e.name==='Error'?e.message:'GitHub 暂时不可达，请检查网络。'
     throw Error(fetchError)
   }finally{clearTimeout(to)}
@@ -1998,13 +2004,14 @@ async function connect(){
       $('retry').disabled=true
       setTimeout(()=>{if(Date.now()>=blockedUntil)$('retry').disabled=false},blockedUntil-Date.now()+10)
     }
-    retryTimer=setTimeout(resumeConnection,lastURL?Math.min(15000,Math.max(1000,nextRead-Date.now())):Math.max(5000,nextRead-Date.now()))
+    const wait=Math.max(1000,nextRead-Date.now())
+    retryTimer=setTimeout(resumeConnection,lastURL?Math.min(15000,wait):wait)
     return
   }finally{connecting=false}
   let challenge='',seq=0,recv=0,chain=Promise.resolve(),reads=Promise.resolve(),pending=new Map()
   const socket=new WebSocket('wss://'+new URL(target).host+'/ws');ws=socket;socket.binaryType='arraybuffer'
   let authenticated=false
-  const timer=setTimeout(()=>{if(!authenticated)socket.pcDisconnect()},cached?8000:17000)
+  const timer=setTimeout(()=>{if(!authenticated)socket.pcDisconnect()},cached?4500:17000)
   ask=(msg)=>new Promise((resolve,reject)=>{
     if(socket.readyState!==1){reject(Error('连接已断开'));return}
     const n=seq++
@@ -2036,6 +2043,7 @@ async function connect(){
         if(isPages&&record){
           const changed=lastURL!==target||!record.relay
           lastURL=target;candidate='';refreshAddress=false;fetchError=''
+          lookupFailures=0
           if(changed)saveRelay(record,target)
         }
         $('joinHome').hidden=true
@@ -2110,6 +2118,9 @@ async function connect(){
     if(offline)status('网络离线')
     else if(!authenticated)status('暂时离线')
     if(!authenticated&&!offline&&isPages&&record){
+      // A previously working tunnel can disappear on a desktop restart.
+      // Bypass only the local cooldown, once per lost connection.
+      if(cached&&!refreshAddress&&Date.now()>=blockedUntil)nextRead=0
       refreshAddress=true
       if(record.deviceId&&challenge){
         if(activeView!=='gate')gate('连接尚未确认','正在重试。如果已被移除，请重新扫码。',true)
@@ -2136,13 +2147,16 @@ $('changeDevice').onclick=()=>{
     userClosed=true;ws?.close();expired()
   }
 }
-$('retry').onclick=()=>{
-  if(Date.now()<blockedUntil){
-    if(lastURL)connect() // Only retry the saved relay during GitHub's cooldown.
-    return
+function retryConnection(){
+  if(paired||connecting||ticket)return
+  userClosed=false
+  if(isPages&&Date.now()>=blockedUntil){
+    refreshAddress=!!record&&!yieldedSlot;nextRead=0
+    if(ws&&ws.readyState<=1)ws.pcDisconnect?.()
   }
-  nextRead=0;connect()
+  if(Date.now()>=blockedUntil||lastURL)resumeConnection()
 }
+$('retry').onclick=retryConnection
 setInterval(()=>{tick++;if(record&&record.until*1000<=Date.now()){if(ws)ws.close();expired();return}if(!paired||document.hidden||busy)return
   if(foregroundProbe)return
   if(current)refreshOtherReplies()
