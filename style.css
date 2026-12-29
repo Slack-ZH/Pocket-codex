@@ -559,3 +559,11 @@ pre{background:var(--code);color:var(--ink);font-size:14px;tab-size:2}
 #replyBanner small:before{content:"";width:7px;height:7px;border-radius:50%;background:#1684ff}
 #replyBanner strong{font-size:15px;font-weight:600}
 #replyBanner span{font-size:14px}
+
+.devicePanel .modelNote{font-size:14px;line-height:1.6;color:var(--dim);margin:12px 0 4px}
+.deviceRow{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 0;border-bottom:1px solid var(--muted)}
+.deviceRow b,.deviceRow small{display:block;font-size:14px}
+.deviceRow small{font-size:12px;margin-top:3px}
+.deviceRow button{color:#c33c36;padding:10px 6px;font-size:14px}
+.deviceQR{display:block;width:min(100%,232px);height:auto;margin:12px auto 0;image-rendering:pixelated;border-radius:12px}
+.devicePanel>p:last-child{text-align:center;font-size:12px}

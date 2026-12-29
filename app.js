@@ -2,7 +2,7 @@
 const $=id=>document.getElementById(id), encoder=new TextEncoder(),decoder=new TextDecoder()
 let paired=false, ws=null, current='', activeView='gate', snapshot=null, busy=false, reading=false, retryTimer, delay=1200,toastTimer, lastHash='', userClosed=false, tick=0
 const paletteNames={white:'云白',blue:'蓝白',green:'原版墨绿'}
-let drawerOpen=false,drawerTimer=0,drawerTouch=null,lastListSync=0
+let drawerOpen=false,drawerTimer=0,drawerTouch=null,lastListSync=0,multiDevice=false,companion=false
 function syncDrawer(){
   const dot=$('drawerDot'),state=$('drawerStatus'),detail=$('drawerSyncText')
   if(!dot||!state||!detail)return
@@ -13,6 +13,9 @@ function syncDrawer(){
   $('drawerNotificationState').textContent=$('pushToggle')?.classList.contains('on')?'已开启':'未开启'
   $('drawerPaletteState').textContent=paletteNames[document.documentElement.dataset.palette]||'云白'
   $('drawerShare').hidden=!canShare||homeSlot
+  $('drawerDevices').hidden=!isPages
+  $('drawerDeviceHint').textContent=companion?'已关联':'添加平板'
+  $('drawerNotifications').hidden=companion
   $('drawerNotificationCheck').hidden=$('pushCheck')?.hidden!==false
   $('drawerNotifications').disabled=$('pushToggle')?.hidden!==false
 }
@@ -80,6 +83,80 @@ $('drawerNotifications').onclick=()=>{$('pushToggle').click();setTimeout(syncDra
 $('drawerNotificationCheck').onclick=()=>{$('pushCheck').click();syncDrawer()}
 $('drawerAppearance').onclick=()=>{$('palette').click()}
 $('drawerShare').onclick=()=>{$('shareHome').click()}
+$('drawerDevices').onclick=openDevices
+async function openDevices(){
+  const body=sheet('设备管理'),panel=el('div','devicePanel','')
+  body.append(panel)
+  if(!paired||!multiDevice||companion){
+    panel.append(el('p','modelNote',!paired?'请先连接电脑。':companion?
+      '本机 · '+record.deviceId.slice(-4).toUpperCase()+'，已关联同一台电脑。请在主设备上管理连接和任务通知。':
+      '电脑端尚未加载多设备功能。请更新并重新启动 Pocket Codex 后再试。'))
+    return
+  }
+  const note=el('p','modelNote','已关联的设备可以查看对话、发送指令和处理审批。任务通知仍由主设备接收。')
+  const list=el('div','',''),add=el('button','solid','添加平板或其他设备')
+  const area=el('div','inviteArea',''),hint=el('p','modelNote','正在读取设备…')
+  panel.append(note,list,add,area,hint)
+  let timer,code='',pending=false,previous=new Set()
+  function clearInvite(){
+    clearInterval(timer);code='';area.replaceChildren();add.hidden=false
+  }
+  $('sheet').addEventListener('close',clearInvite,{once:true})
+  function render({devices,limit}){
+    if(!panel.isConnected)return
+    if(code&&devices.some(d=>!previous.has(d.id))){
+      clearInvite();toast('新设备已连接')
+    }
+    previous=new Set(devices.map(d=>d.id))
+    list.replaceChildren()
+    for(const d of devices){
+      const row=el('div','deviceRow',''),label=el('div','','')
+      const when=new Date(d.added*1000).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})
+      label.append(el('b','','设备 · '+d.id.slice(-4).toUpperCase()),el('small','',(d.online?'在线':'离线')+' · '+when+' 添加'))
+      const remove=el('button','','移除')
+      remove.onclick=async()=>{
+        if(!confirm('移除「'+label.firstChild.textContent+'」？它将立即断开，再次连接需要重新扫码。'))return
+        remove.disabled=true
+        try{render(await ask({op:'deviceRemove',id:d.id}))}
+        catch(e){remove.disabled=false;toast(e.message)}
+      }
+      row.append(label,remove);list.append(row)
+    }
+    add.disabled=devices.length>=limit
+    if(!code)hint.textContent=add.disabled?'已达设备上限，请先移除旧设备。':'已关联 '+devices.length+' / '+limit+' 台设备'
+  }
+  add.disabled=true
+  try{render(await ask({op:'devices'}))}catch(e){hint.textContent=e.message;return}
+  add.onclick=async()=>{
+    add.disabled=true
+    try{
+      const result=await ask({op:'deviceInvite'})
+      if(!panel.isConnected||!$('sheet').open)return
+      code=result.code
+      const canvas=el('canvas','deviceQR',''),matrix=result.matrix
+      canvas.setAttribute('aria-label','一次性设备配对二维码')
+      canvas.width=canvas.height=matrix.length*8
+      const ctx=canvas.getContext('2d')
+      ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.fillStyle='#000'
+      matrix.forEach((row,y)=>[...row].forEach((bit,x)=>{if(bit==='1')ctx.fillRect(x*8,y*8,8,8)}))
+      const copy=el('button','solid','复制一次性连接码')
+      copy.onclick=async()=>{
+        if(!code)return
+        try{await navigator.clipboard.writeText(code);copy.textContent='已复制，在平板网页粘贴即可'}
+        catch{prompt('请复制连接码，只在自己的平板上使用。',code)}
+      }
+      area.append(el('p','modelNote','用自己的平板相机扫码，再点「连接此设备」。请勿转发或截图。'),canvas,copy)
+      add.hidden=true;hint.textContent='仅限使用一次，2 分钟内有效。'
+      const deadline=Date.now()+120000
+      timer=setInterval(async()=>{
+        if(!panel.isConnected||Date.now()>=deadline){clearInvite();hint.textContent='连接码已过期，请重新生成。';return}
+        if(pending||document.hidden)return
+        pending=true
+        try{render(await ask({op:'devices'}))}catch{}finally{pending=false}
+      },2500)
+    }catch(e){hint.textContent=e.message}finally{add.disabled=false}
+  }
+}
 $('drawerDiagnostics').onclick=openDrawerDiagnostics
 $('drawerGuide').onclick=()=>{
   const body=sheet('使用说明'),list=el('div','drawerDiagnostics','')
@@ -87,7 +164,7 @@ $('drawerGuide').onclick=()=>{
   body.append(list)
 }
 $('drawerReload').onclick=()=>{closeDrawer();setTimeout(()=>location.reload(),230)}
-$('drawerAbout').onclick=()=>{const body=sheet('关于 Pocket Codex');body.append(el('p','modelNote','手机端 v0.5.9'),el('p','modelNote','用于查看 Codex 对话、发送消息、接收任务状态和通知。'))}
+$('drawerAbout').onclick=()=>{const body=sheet('关于 Pocket Codex');body.append(el('p','modelNote','网页版 63'),el('p','modelNote','用于查看 Codex 对话、发送消息、接收任务状态和通知。'))}
 function setPalette(choice){
   const name=paintPalette(choice)
   $('palette').setAttribute('aria-label','配色设置，当前为'+paletteNames[name])
@@ -1474,7 +1551,7 @@ function showJoin(message=''){
   resetAddress();userClosed=true;ticket=null;raw='';gist=''
   $('joinHome').hidden=false;$('joinNow').disabled=false
   status('未配对')
-  gate(message?'连接码不可用':'连接你的电脑',message||(standalone?'主屏幕首次使用需要授权，Safari 会保持配对。':'首次使用请扫描电脑上的配对二维码。'))
+  gate(message?'连接码不可用':'连接你的电脑',message||(standalone?'主屏幕首次使用需要授权，Safari 会保持配对。':'首次使用请扫描电脑配对码。添加平板请扫描手机「设备管理」中的二维码。'))
 }
 $('joinNow').onpointerdown=e=>e.preventDefault()
 $('joinHome').onsubmit=e=>{
@@ -1482,9 +1559,9 @@ $('joinHome').onsubmit=e=>{
   if(paired||connecting||record||!isPages||ws&&ws.readyState<=1)return
   const source=$('homeCode').value.trim()
   $('homeCode').value=''
-  const m=/^PC34\.([a-z0-9-]{1,63})\.([a-zA-Z0-9_-]{43})$/.exec(source)
-  if(!m){showJoin('请粘贴从 Safari 复制的完整连接码。');return}
-  ticket={target:'https://'+m[1]+'.trycloudflare.com',secret:m[2]}
+  const m=/^PC3([45])\.([a-z0-9-]{1,63})\.([a-zA-Z0-9_-]{43})$/.exec(source)
+  if(!m){showJoin('请粘贴主设备生成的完整连接码。');return}
+  ticket={target:'https://'+m[2]+'.trycloudflare.com',secret:m[3],device:m[1]==='5'}
   $('homeCode').blur();$('joinNow').disabled=true;$('joinHome').hidden=true
   userClosed=false;connect()
 }
@@ -1625,7 +1702,7 @@ function dbOp(action,value){
           r=s.get('device')
           r.onsuccess=()=>{
             const saved=r.result
-            if(saved&&saved.gist===value.gist&&saved.until===value.until&&(saved.latest||0)<=value.latest){
+            if(saved&&(saved.deviceId||'')===(value.deviceId||'')&&saved.gist===value.gist&&saved.until===value.until&&(saved.latest||0)<=value.latest){
               s.put({...saved,latest:value.latest,relay:value.relay},'device')
             }
           }
@@ -1636,7 +1713,7 @@ function dbOp(action,value){
     }
   })
 }
-// Separate local cache key. Never put a tunnel address in localStorage or a URL fragment.
+// Persist the relay only as encrypted data. One-time scan fragments are stripped at startup.
 function relayParams(pair,iv){
   return {name:'AES-GCM',iv,additionalData:encoder.encode(['relay-v1',pageURL,pair.gist,pair.until,pair.latest].join('|'))}
 }
@@ -1664,15 +1741,18 @@ async function saveRelay(pair,url){
 async function remember(info){
   if(!isPages||!gist||!validKey(info.issued)||!Number.isSafeInteger(info.until))throw Error('无效配对')
   const b=bytes(info.issued)
-  record={key:await aes(b,['encrypt','decrypt']),box:await boxKey(b),gist,until:info.until,latest:0,homeSlot}
+  if(info.deviceId&&!validKey(info.discoveryKey))throw Error('设备地址无效')
+  const box=info.deviceId?await aes(bytes(info.discoveryKey),['decrypt']):await boxKey(b)
+  record={key:await aes(b,['encrypt','decrypt']),box,gist,until:info.until,latest:0,homeSlot,deviceId:info.deviceId||''}
   raw='';resetAddress()
   let saved=false
   try{
     await dbOp('set',record);saved=true
-    toast(info.joinGist?'主屏幕已连接，沿用原配对有效期。':'已配对 30 天。下次直接打开这个固定网址。')
+    toast(info.deviceId?'设备已连接，下次直接打开这个网址即可。':info.joinGist?'主屏幕已连接，沿用原配对有效期。':'已配对 30 天。下次直接打开这个固定网址。')
     if(navigator.storage?.persist)navigator.storage.persist().catch(()=>{})
   }catch{$('saveTip').textContent=info.joinGist?'主屏幕无法保存配对。请检查存储空间，重开后从 Safari 重新授权。':'浏览器未保存凭据。请使用普通浏览模式，在电脑上撤销后重新配对。'}
   if(info.joinGist&&saved)$('saveTip').textContent='主屏幕已连接，原配对有效期内可直接打开。'
+  if(info.deviceId)$('saveTip').textContent=saved?'设备已关联，配对有效期与主设备相同。':'配对未保存，请使用普通浏览模式重新连接。'
   $('saveTip').hidden=false
 }
 let blockedUntil=0,limitedAttempts=0
@@ -1734,6 +1814,14 @@ async function prepare(){
   if(window.top!==window.self){gate('请直接打开网页','此页面不能嵌入其他网站。');return}
   if(isPages&&!scan){
     try{record=await dbOp('get')}catch{}
+    if(/^device=PC35\.[a-z0-9-]{1,63}\.[\w-]{43}$/.test(fragment)){
+      if(!record||record.until*1000<=Date.now()||(record.deviceId&&confirm('此浏览器已关联设备。要更换连接吗？'))){
+        record=null;showJoin();$('homeCode').value=fragment.slice(7)
+        gate('关联这台设备','请确认二维码来自你自己的 Pocket Codex。连接后可查看对话并控制电脑上的 Codex。')
+        return
+      }
+      toast('此浏览器已有配对，保留原连接。')
+    }
     if(record){
       gist=record.gist;latest=record.latest||0;homeSlot=standalone||!!record.homeSlot
       lastURL=await restoreRelay(record)
@@ -1796,6 +1884,7 @@ $('pushToggle').onclick=async()=>{
 }
 
 function expired(){
+  $('changeDevice').hidden=true
   resetAddress()
   route++;pendingRead='';stopOpening();busy=false;rowsData=[];delayedList=null;rowNodes.clear();$('find').value='';$('clearFind').hidden=true
   sidebarData={threads:[]};selectedThread='';groupNodes.clear();folded.clear();expanded.clear();searchFolded.clear()
@@ -1805,7 +1894,7 @@ function expired(){
   userClosed=true;paired=false;raw='';record=null;current='';snapshot=null;drafts.clear();picks.clear();prefs.clear();dirty.clear();conflicts.clear();versions.clear();clearTimeout(draftTimer);$('sheet').close();$('attachments').replaceChildren()
   $('entries').replaceChildren();$('activity').hidden=$('pendingBar').hidden=true;$('pendingText').textContent='';$('list').replaceChildren();$('input').value=''
   $('permission').querySelector('pre').textContent=''
-  if(isPages){dbOp('del').catch(()=>{});$('joinHome').hidden=false;$('joinNow').disabled=false}status('未配对');gate('需要重新配对','配对已到期或被撤销。请扫描电脑上的新二维码。')
+  if(isPages){dbOp('del').catch(()=>{});$('joinHome').hidden=false;$('joinNow').disabled=false}status('未配对');gate('需要重新配对','配对已到期或被撤销。请扫描电脑或主设备上的新二维码。')
 }
 let foregroundProbe=null,probeTimer=0,backgroundAt=0,fastRetry=false,yieldedSlot=false
 function clearProbe(){
@@ -1921,7 +2010,7 @@ async function connect(){
     const n=seq++
     const timeout=setTimeout(()=>{pending.delete(n);reject(Error('响应超时，请先确认执行状态。'));socket.pcDisconnect()},55000)
     // Draft updates carry a revision and are conflict-checked on resync.
-    const writing=!['read','list','ping','approvals','pushKey','models','draft'].includes(msg.op)
+    const writing=!['read','list','ping','devices','approvals','pushKey','models','draft'].includes(msg.op)
     pending.set(n,{resolve,reject,timeout,writing})
     chain=chain.then(async()=>{
       const iv=crypto.getRandomValues(new Uint8Array(12))
@@ -1933,11 +2022,12 @@ async function connect(){
     if(ws!==socket)return
     if(typeof e.data==='string'&&!challenge){
       challenge=e.data
-      ask({op:'hello',surface:homeSlot?'home':'browser',join:ticket?pageURL:undefined}).then(async info=>{
+      ask({op:'hello',surface:homeSlot?'home':'browser',join:ticket?pageURL:undefined,attach:ticket?.device}).then(async info=>{
         if(socket!==ws||socket.readyState!==1)return
         if(ticket){
           if(!info.issued||!/^[a-f0-9]{20,64}$/.test(info.joinGist||''))throw Error('连接码无效')
-          gist=info.joinGist;homeSlot=true;ticket=null
+          if(ticket.device!==!!info.deviceId)throw Error('连接码类型不匹配')
+          gist=info.joinGist;homeSlot=ticket.device?standalone:true;ticket=null
         }
         if(info.ok!==true)throw Error('电脑未确认连接')
         if(info.issued)await remember(info)
@@ -1949,6 +2039,8 @@ async function connect(){
           if(changed)saveRelay(record,target)
         }
         $('joinHome').hidden=true
+        $('changeDevice').hidden=true
+        multiDevice=!!info.multiDevice;companion=!!info.deviceId
         canShare=isPages&&!!info.handoff;hasInbox=!!info.approvalInbox
         $('shareHome').hidden=!canShare||homeSlot
         if(socket!==ws||socket.readyState!==1)return
@@ -2006,7 +2098,7 @@ async function connect(){
     expandTools(false);paired=false;stopThinkingClock();updateInput();status('同步中');drawInbox([]);hasInbox=false
     $('replyBanner').hidden=true
     if($('sheet').open)$('sheet').close()
-    if(ticket){showJoin('连接码已使用、过期或电脑暂时离线。请在 Safari 重新生成。');return}
+    if(ticket){showJoin('连接码已使用、过期或电脑暂时离线。请在主设备上重新生成。');return}
     if(e.code===4001){expired();return}
     if(e.code===4002){
       yieldedSlot=true;userClosed=true
@@ -2017,7 +2109,13 @@ async function connect(){
     const offline=navigator.onLine===false
     if(offline)status('网络离线')
     else if(!authenticated)status('暂时离线')
-    if(!authenticated&&!offline&&isPages&&record)refreshAddress=true
+    if(!authenticated&&!offline&&isPages&&record){
+      refreshAddress=true
+      if(record.deviceId&&challenge){
+        if(activeView!=='gate')gate('连接尚未确认','正在重试。如果已被移除，请重新扫码。',true)
+        $('changeDevice').hidden=false
+      }
+    }
     const lookup=refreshAddress&&Date.now()>=nextRead
     if(activeView==='gate'){
       if(offline)gate('手机网络已断开','网络恢复后会自动重新连接。',true)
@@ -2031,6 +2129,11 @@ async function connect(){
       fastRetry=false;backgroundAt=0
       retryTimer=setTimeout(resumeConnection,immediate?0:lookup?250:delay);delay=Math.min(20000,delay*1.6)
     }
+  }
+}
+$('changeDevice').onclick=()=>{
+  if(!paired&&record?.deviceId&&confirm('清除此浏览器的关联记录？需要用主设备重新配对。')){
+    userClosed=true;ws?.close();expired()
   }
 }
 $('retry').onclick=()=>{
