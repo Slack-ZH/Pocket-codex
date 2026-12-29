@@ -394,24 +394,36 @@ function renderList(data){
   if(home.scrollTop!==top)home.scrollTop=top
   $('list').removeAttribute('aria-busy')
 }
-let pressed=null,touchRow=null,clickGuard=null
+let pressed=null,touchRow=null,clickGuard=null,holdTimer=0,holdTriggered=false
 // A tap that stops inertial scrolling may never synthesize "click" on mobile.
 list.addEventListener('touchstart',e=>{
   clickGuard=null
+  clearTimeout(holdTimer);holdTimer=0;holdTriggered=false
   const row=e.target.closest('.thread'),p=e.touches[0]
-  if(row){clearTimeout(releaseTimer);holding=true}
+  if(row){
+    clearTimeout(releaseTimer);holding=true
+    holdTimer=setTimeout(()=>{
+      if(!touchRow||moved(touchRow,p)||activeView!=='home'||busy)return
+      holdTriggered=true
+      if(navigator.vibrate)navigator.vibrate(18)
+      clickGuard={row:touchRow.row,until:performance.now()+700}
+      openThreadMenu(touchRow.row.dataset.id)
+    },520)
+  }
   touchRow=row&&e.touches.length===1?{row,x:p.clientX,y:p.clientY,top:home.scrollTop,id:p.identifier,time:performance.now()}:null
 },{passive:true})
 function moved(t,p){
   return !p||t.id!==p.identifier||Math.hypot(t.x-p.clientX,t.y-p.clientY)>10||Math.abs(t.top-home.scrollTop)>6
 }
 list.addEventListener('touchmove',e=>{
-  if(touchRow&&(e.touches.length!==1||moved(touchRow,e.touches[0])))touchRow=null
+  if(touchRow&&(e.touches.length!==1||moved(touchRow,e.touches[0]))){touchRow=null;clearTimeout(holdTimer);holdTimer=0}
 },{passive:true})
-list.addEventListener('touchcancel',()=>{touchRow=null;finishPress()},{passive:true})
+list.addEventListener('touchcancel',()=>{touchRow=null;clearTimeout(holdTimer);holdTimer=0;finishPress()},{passive:true})
 list.addEventListener('touchend',e=>{
   const t=touchRow,p=e.changedTouches[0];touchRow=null
+  clearTimeout(holdTimer);holdTimer=0
   finishPress()
+  if(holdTriggered){holdTriggered=false;return}
   if(!t||e.touches.length||moved(t,p)||performance.now()-t.time>580){
     const row=e.target.closest('.thread')
     if(row)clickGuard={row,until:performance.now()+410}
@@ -537,6 +549,62 @@ function sheet(title){
 }
 function dismissSheet(){
   if($('sheet').open)$('sheet').close()
+}
+function threadActionButton(label,action,options={}){
+  const b=el('button','threadAction '+(options.danger?'danger':''),label)
+  b.type='button'
+  if(options.hint)b.append(el('small','',options.hint))
+  b.onclick=()=>runThreadAction(action,options)
+  return b
+}
+function openThreadMenu(id){
+  if(!paired||busy)return
+  const t=rowsData.find(row=>row.id===id)
+  if(!t)return
+  const body=sheet('对话操作'),note=el('p','threadMenuNote',t.title||'新对话')
+  body.append(note)
+  body.append(threadActionButton(t.pinned?'取消置顶':'置顶',t.pinned?'unpin':'pin'))
+  body.append(threadActionButton('重命名','rename'))
+  body.append(threadActionButton('移至项目','moveProject'))
+  body.append(threadActionButton('分叉','fork'))
+  body.append(threadActionButton('归档','archive'))
+  body.append(threadActionButton('删除','delete',{danger:true}))
+  $('sheetTitle').textContent='对话操作'
+  body.querySelectorAll('.threadAction').forEach(button=>button.dataset.threadId=id)
+}
+function openProjectMenu(id){
+  const t=rowsData.find(row=>row.id===id),body=sheet('移至项目')
+  if(!t)return
+  const note=el('p','threadMenuNote',t.title||'新对话'),list=el('div','threadProjectList','')
+  body.append(note)
+  list.append(threadActionButton('不归入项目','moveProject',{projectId:null}))
+  for(const p of sidebarData.projects||[])list.append(threadActionButton(p.name,'moveProject',{projectId:p.id}))
+  body.append(list)
+  for(const button of list.children)button.dataset.threadId=id
+}
+async function runThreadAction(action,options={}){
+  const id=options.threadId||document.querySelector('#sheetBody .threadAction')?.dataset.threadId
+  if(!id)return
+  if(action==='moveProject'){openProjectMenu(id);return}
+  if(action==='rename'){
+    const t=rowsData.find(row=>row.id===id),name=window.prompt('新的对话名称',t?.title||'')
+    if(name===null)return
+    options={...options,name}
+  }
+  if(action==='delete'&&!window.confirm('删除后电脑端和手机端都会移除这条对话，确定继续吗？'))return
+  const button=document.activeElement
+  if(button?.classList.contains('threadAction'))button.disabled=true
+  try{
+    const result=await ask({op:'threadAction',id,action,confirm:action==='delete',name:options.name,projectId:options.projectId})
+    if(result?.threads)renderList(result)
+    dismissSheet()
+    if(action==='fork'&&result?.forkedId){toast('已创建分叉对话');openChat(result.forkedId)}
+    else if(action==='delete')toast('对话已删除')
+    else if(action==='archive')toast('对话已归档')
+    else if(action==='pin'||action==='unpin')toast(action==='pin'?'已置顶':'已取消置顶')
+    else if(action==='rename')toast('名称已更新')
+    else if(action==='moveProject')toast('项目已更新')
+  }catch(e){toast(e.message);if(button)button.disabled=false}
 }
 const panel=$('sheet')
 let sheetDrag=null,sheetTimer=0
