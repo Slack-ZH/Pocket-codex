@@ -164,14 +164,27 @@ $('drawerGuide').onclick=()=>{
   body.append(list)
 }
 $('drawerReload').onclick=()=>{closeDrawer();setTimeout(()=>location.reload(),230)}
-$('drawerAbout').onclick=()=>{const body=sheet('关于 Pocket Codex');body.append(el('p','modelNote','网页版 65'),el('p','modelNote','用于查看 Codex 对话、发送消息、接收任务状态和通知。'))}
+$('drawerAbout').onclick=()=>{const body=sheet('关于 Pocket Codex');body.append(el('p','modelNote','网页版 68'),el('p','modelNote','用于查看 Codex 对话、发送消息、接收任务状态和通知。'))}
 function setPalette(choice){
+  savedPalette=choice
   const name=paintPalette(choice)
   $('palette').setAttribute('aria-label','配色设置，当前为'+paletteNames[name])
   for(const b of document.querySelectorAll('.paletteOption'))b.setAttribute('aria-pressed',String(b.dataset.choice===name))
 }
 setPalette(savedPalette)
-window.addEventListener('storage',e=>{if(e.key===paletteKey)setPalette(e.newValue)})
+// This preference affects presentation only. Keep the previous color choice and pairing.
+function applyUIStyle(mode){
+  uiStyle=mode==='classic'?'classic':'glass'
+  setPalette(savedPalette)
+  for(const b of document.querySelectorAll('.uiStyleChoice'))b.setAttribute('aria-pressed',String(b.dataset.ui===uiStyle))
+  syncDrawer()
+  if(activeView==='chat')resize()
+  scheduleLayout()
+}
+window.addEventListener('storage',e=>{
+  if(e.key===paletteKey){setPalette(e.newValue);syncDrawer()}
+  if(e.key===uiStyleKey)applyUIStyle(e.newValue)
+})
 $('palette').onclick=()=>{
   const body=sheet('配色设置')
   const group=el('div','paletteChoices','')
@@ -192,7 +205,20 @@ $('palette').onclick=()=>{
     }
     group.append(option)
   }
-  body.append(group,note)
+  const styles=el('div','uiStyleSwitch','')
+  styles.setAttribute('role','group');styles.setAttribute('aria-label','界面样式')
+  for(const [mode,title] of [['glass','液态玻璃'],['classic','经典界面']]){
+    const button=el('button','uiStyleChoice',title)
+    button.type='button';button.dataset.ui=mode
+    button.setAttribute('aria-pressed',String(mode===uiStyle))
+    button.onclick=()=>{
+      applyUIStyle(mode)
+      try{localStorage.setItem(uiStyleKey,mode)}
+      catch{note.textContent='已切换界面。当前浏览器未允许保存外观偏好。'}
+    }
+    styles.append(button)
+  }
+  body.append(styles,group,note)
 }
 const drafts=new Map()
 const reduced=()=>matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -491,6 +517,7 @@ function groupNode(key,type,label,click=null,open=true){
   if(!node){
     node=el(click?'button':type==='groupTitle'?'h2':'p',type,'')
     if(click)node.type='button'
+    if(type==='groupTitle')node.dataset.group=key.startsWith('section:')?'section':key
     if(type==='projectRow')node.append(glyph('M3 16V6a2 2 0 0 1 2-2h4l2.5 2.5H19a2 2 0 0 1 2 2V10M3 18l2.2-7.1a1 1 0 0 1 1-.7h15a.8.8 0 0 1 .8 1l-2.1 7.1a2 2 0 0 1-2 1.5H5a2 2 0 0 1-2-1.8Z'))
     node.append(el('span','groupName',''))
     if(click&&type!=='moreRows')node.append(glyph(rowIcons.chevron))
@@ -671,6 +698,7 @@ function drawFiles(){
   const bar=$('attachments');bar.replaceChildren();bar.hidden=!chosen().length
   for(const f of chosen()){
     const b=el('button','','');b.type='button';b.disabled=busy
+    b.dataset.icon=f.type.startsWith('image/')?'photo':'file'
     b.append(el('span','',f.name),document.createTextNode('  '+sizeLabel(f.size)+'  ×'))
     b.setAttribute('aria-label','移除 '+f.name)
     b.onclick=()=>{if(!busy){picks.set(current,chosen().filter(x=>x!==f));drawFiles();updateInput()}}
@@ -724,7 +752,9 @@ async function transfer(id,files,keys){
 function sheet(title){
   resetSheetDrag()
   expandTools(false)
-  $('sheet').classList.remove('modelSheet')
+  $('sheet').classList.remove('modelSheet','threadMenuSheet')
+  $('sheet').style.left='';$('sheet').style.top=''
+  $('sheet').scrollTop=0
   if(downloadURL){URL.revokeObjectURL(downloadURL);downloadURL=''}
   $('sheetTitle').textContent=title
   const body=$('sheetBody');body.replaceChildren()
@@ -737,7 +767,7 @@ function dismissSheet(){
 }
 function threadActionButton(label,action,options={}){
   const b=el('button','threadAction '+(options.danger?'danger':''),label)
-  b.type='button'
+  b.type='button';b.dataset.action=action
   if(options.hint)b.append(el('small','',options.hint))
   b.onclick=()=>runThreadAction(action,options)
   return b
@@ -950,6 +980,7 @@ $('outputs').onclick=()=>{
   const body=sheet('对话文件')
   for(const f of snapshot.files||[]){
     const b=el('button','resultFile','')
+    b.dataset.icon=/\.(png|jpe?g|webp|gif)$/i.test(f.name)?'photo':'file'
     b.append(el('span','fileName',f.name),el('small','',sizeLabel(f.size)))
     b.onclick=()=>preview(f,current);body.append(b)
   }
