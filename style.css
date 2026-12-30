@@ -1005,3 +1005,91 @@ pre{background:var(--code);color:var(--ink);font-size:14px;tab-size:2}
 @media(prefers-reduced-motion:reduce){
  :root[data-ui=glass] *,:root[data-ui=glass] *::before,:root[data-ui=glass] *::after{scroll-behavior:auto!important;transition-duration:.01ms!important;animation-duration:.01ms!important}
 }
+
+
+/* Pocket Codex 69 preview polish. Local preview only. */
+:root[data-ui=glass]{
+  --bg:#f3f7fc;--surface:#ffffffd9;--sheet:#f7faffeb;--ink:#12233e;--dim:#61728b;--muted:#d9e4f1;
+  --accent:#126de2;--light:#e5f0ff;--wash:#edf4fc;--press:#d9eaff;--rim:#bdd8f367;
+  --chrome:#dce9fa;--paper:#f7faff;--sky:#c8e0ff;--dawn:#dbe5ff;--water:#b4d8ff;--aqua:#bdf3fb;
+  --soft-shadow:0 9px 28px #1b4b8120,0 2px 6px #1d4f8510;
+  --depth:0 16px 38px #153f721b,0 3px 8px #153f7210;
+  --card:0 4px 14px #173e6d0d,0 1px 2px #1b477b12;
+  --main-button:linear-gradient(145deg,#2a83f2 0%,#126ce0 54%,#075aca 100%);
+  --bubble:linear-gradient(145deg,#1e7ef0,#0b63db 92%);
+  --button-shadow:0 7px 15px #0667e42b,0 2px 4px #0a4ca51b,inset 0 1px 1px #d7eeffb0,inset 0 -2px 4px #0446ad55;
+  --pc-light:inset 0 1.4px 1px #ffffffcf,inset 0 -1.5px 2px #8eafd02a,inset 0 0 0 .7px var(--rim);
+}
+:root[data-ui=glass][data-palette=white]{--chrome:#f7f9fc;--paper:#fbfcfe;--sky:#f0f5fb;--dawn:#f3f6fc;--water:#edf3f9;--aqua:#f3f8fc;--wave-alpha:0;--accent:#245eae;--main-button:linear-gradient(145deg,#3b4e67,#192b43 90%);--bubble:#e6edf6;--bubble-ink:#172338}
+:root[data-ui=glass][data-palette=green]{--accent:#08795a;--light:#dff4ec;--wash:#eef8f3;--press:#d1efe3;--main-button:linear-gradient(145deg,#13a17b,#087b5d 90%);--bubble:linear-gradient(145deg,#0a9871,#087453 94%)}
+:root[data-ui=glass] #shell{background:var(--wall)}
+:root[data-ui=glass] #shell::after{height:18%;opacity:.35}
+:root[data-ui=glass] #shell>header{min-height:58px;margin-top:3px;padding-inline:calc(var(--pad) + 2px)}
+:root[data-ui=glass] #shell .brand{font-size:18px;letter-spacing:-.4px}
+:root[data-ui=glass] #shell .brand svg{width:34px;height:34px;border-radius:11px;box-shadow:0 5px 14px #075ac72e}
+:root[data-ui=glass] #status{min-height:26px;padding:0 10px;border-radius:15px;background:color-mix(in srgb,var(--surface) 76%,transparent);box-shadow:inset 0 .7px 0 #fff8,0 2px 8px #164a7c0d}
+:root[data-ui=glass] #status i{width:7px;height:7px}
+:root[data-ui=glass] #shell[data-view=chat]>header{height:58px;min-height:58px;margin:6px var(--dock) 0;padding-left:3px;padding-right:13px;border-radius:29px}
+:root[data-ui=glass] #shell[data-view=chat]>header::after{content:"";position:absolute;left:16%;right:16%;bottom:-5px;height:1px;background:linear-gradient(90deg,transparent,var(--sep),transparent);opacity:.55}
+:root[data-ui=glass] #title b{font-size:15.5px;font-weight:660}
+:root[data-ui=glass] #title small{color:var(--dim);font-size:11px}
+:root[data-ui=glass] #home{padding-top:13px}
+:root[data-ui=glass] #home .homeTitle{min-height:66px;margin:0 2px 12px}
+:root[data-ui=glass] #home .homeTitle h1{font-size:30px;letter-spacing:-1.3px}
+:root[data-ui=glass] #home .homeTitle h1::after{content:" · 工作台";font-size:13px;color:var(--dim);font-weight:470;letter-spacing:-.1px;vertical-align:middle;margin-left:7px}
+:root[data-ui=glass] #new{padding-inline:16px;min-width:92px}
+:root[data-ui=glass] #refreshList{background:color-mix(in srgb,var(--surface) 74%,transparent)}
+:root[data-ui=glass] #searchBox{height:50px;border-radius:19px;margin:0 1px 4px;padding-left:15px;background:color-mix(in srgb,var(--surface) 82%,transparent);box-shadow:var(--soft-shadow),var(--pc-light)}
+:root[data-ui=glass] #searchBox>svg{width:20px;height:20px}
+:root[data-ui=glass] #find::placeholder{font-size:14px}
+:root[data-ui=glass] #list{margin-top:13px}
+:root[data-ui=glass] #list .groupTitle{min-height:37px;margin-top:14px;padding-inline:7px;font-size:12.5px;font-weight:650;letter-spacing:.05px;text-transform:none}
+:root[data-ui=glass] #list .groupTitle:first-child{margin-top:0}
+:root[data-ui=glass] #list :is(.thread,.projectRow,.projectEmpty,.moreRows){min-height:54px;padding-left:15px;padding-right:12px;border-radius:0;box-shadow:none;background:color-mix(in srgb,var(--surface) 93%,transparent)}
+:root[data-ui=glass] #list .groupTitle+:is(.thread,.projectRow,.projectEmpty,.moreRows){border-top-left-radius:18px;border-top-right-radius:18px}
+:root[data-ui=glass] #list :is(.thread,.projectRow,.projectEmpty,.moreRows):is(:last-child,:has(+.groupTitle)){border-bottom-left-radius:18px;border-bottom-right-radius:18px}
+:root[data-ui=glass] #list :is(.thread,.projectRow,.projectEmpty,.moreRows)+:is(.thread:not(.nested),.projectRow,.moreRows){background-image:linear-gradient(var(--sep),var(--sep));background-position:right top;background-size:calc(100% - 45px) .7px}
+:root[data-ui=glass] #list .thread[aria-current=true],:root[data-ui=glass] #list .thread.waiting{background:linear-gradient(90deg,var(--light),color-mix(in srgb,var(--surface) 93%,transparent));box-shadow:inset 3px 0 var(--accent);color:var(--accent)}
+:root[data-ui=glass] #list .thread[aria-current=true] .tail time,:root[data-ui=glass] #list .thread.waiting .tail time{color:var(--accent)}
+:root[data-ui=glass] #list .thread.unread .summary b{font-weight:650}
+:root[data-ui=glass] #list .thread.unread::after{right:13px;top:50%;width:8px;height:8px;border:3px solid var(--surface);box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 35%,transparent)}
+:root[data-ui=glass] #list .projectRow{min-height:52px;font-weight:600}
+:root[data-ui=glass] #list .projectRow svg:first-child{color:var(--accent)}
+:root[data-ui=glass] #list :is(.thread.nested,.projectEmpty,.moreRows){min-height:42px;color:var(--dim);background:color-mix(in srgb,var(--surface) 82%,transparent)}
+:root[data-ui=glass] #list :is(.thread.nested,.projectEmpty)::before{left:28px}
+:root[data-ui=glass] #chat{background:transparent}
+:root[data-ui=glass] #log{padding-top:28px;padding-bottom:12px}
+:root[data-ui=glass] .msg{line-height:1.68;font-size:16px;margin-bottom:26px}
+:root[data-ui=glass] #entries .msg.me{max-width:82%;padding:12px 17px 13px;border-radius:23px 23px 8px 23px;box-shadow:0 6px 13px #145cab20}
+:root[data-ui=glass] #entries .msg.bot{max-width:94%}
+:root[data-ui=glass] #entries .msg.bot::before{font-size:13.5px;margin-bottom:9px;padding-left:29px;background-size:21px 21px;color:var(--accent)}
+:root[data-ui=glass] #log .replyFile{border-radius:23px;box-shadow:var(--depth)}
+:root[data-ui=glass] #emptyChat{font-size:23px}
+:root[data-ui=glass] #bottom{padding-top:9px}
+:root[data-ui=glass] #compose{padding:11px 11px 10px;border-radius:27px;background:color-mix(in srgb,var(--surface) 88%,transparent);box-shadow:var(--depth),var(--pc-light)}
+:root[data-ui=glass] #compose #input{font-size:16px;line-height:25px;padding-left:9px}
+:root[data-ui=glass] #compose #moreTools::before{background:var(--wash)}
+:root[data-ui=glass] #compose #modelBadge::before{background:var(--light)}
+:root[data-ui=glass] #compose #modelBadge{padding-inline:11px;color:var(--accent)}
+:root[data-ui=glass] #compose #send{box-shadow:var(--button-shadow)}
+:root[data-ui=glass] #attachments button{background:color-mix(in srgb,var(--surface) 94%,transparent)}
+:root[data-ui=glass] #pendingBar{background:color-mix(in srgb,var(--surface) 86%,transparent)}
+:root[data-ui=glass] #choiceCard,:root[data-ui=glass] #permission{border-radius:25px;box-shadow:var(--depth),var(--pc-light)}
+:root[data-ui=glass] #choiceCard .choiceTop,:root[data-ui=glass] #permission .choiceTop{min-height:56px}
+:root[data-ui=glass] .choiceOption{border-radius:16px}
+:root[data-ui=glass] .choiceActions button{min-height:45px}
+:root[data-ui=glass] #permission .deny{background:color-mix(in srgb,var(--surface) 72%,transparent)}
+:root[data-ui=glass] #sheet:not(.threadMenuSheet)>#sheetBody{border-radius:27px;background:color-mix(in srgb,var(--sheet) 94%,transparent)}
+:root[data-ui=glass] #sheetBody .modelRow,:root[data-ui=glass] #sheetBody .paletteOption{border-radius:16px}
+:root[data-ui=glass] #sideDrawer{border-radius:0 28px 28px 0}
+@media(max-width:385px){
+ :root[data-ui=glass] #home .homeTitle h1{font-size:27px}
+ :root[data-ui=glass] #home .homeTitle h1::after{font-size:11px;margin-left:4px}
+ :root[data-ui=glass] #new{min-width:83px;padding-inline:11px}
+ :root[data-ui=glass] #searchBox{height:47px}
+ :root[data-ui=glass] #list :is(.thread,.projectRow,.projectEmpty,.moreRows){min-height:51px}
+}
+@media(prefers-color-scheme:dark){
+ :root[data-ui=glass]:not([data-palette=white]){--bg:#0e1622;--surface:#1b2a3eeb;--sheet:#1a293beb;--ink:#f3f7ff;--dim:#aabbd1;--muted:#38506d;--wash:#21354f;--light:#1d416a;--press:#27486e;--chrome:#182a43;--paper:#101820;--sky:#274a78;--dawn:#202b4d;--water:#185386;--aqua:#1a788e;--rim:#abd5ff36;--soft-shadow:0 12px 31px #00000042,0 2px 7px #0003;--depth:0 16px 38px #00000055,0 3px 8px #0004;--card:0 4px 14px #00000024;--bubble:linear-gradient(145deg,#1174e9,#075bd2)}
+ :root[data-ui=glass][data-palette=green]{--surface:#19352ee8;--sheet:#1b332eea;--ink:#effcf7;--dim:#aec8bd;--wash:#204b40;--light:#1b5646;--chrome:#12362e;--paper:#101c19}
+}
