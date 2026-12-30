@@ -583,3 +583,30 @@ pre{background:var(--code);color:var(--ink);font-size:14px;tab-size:2}
 #sheetBody .saveActions .solid{margin:0;flex:1}
 .saveDirect{flex:none;font-size:14px;text-decoration:none;line-height:44px;padding:0 6px}
 #sheetBody .resultFile .fileName{overflow-wrap:anywhere;min-width:0}
+
+/* Inline question card. Keep its actions visible above the phone keyboard. */
+#choiceCard{border:1px solid var(--muted);background:var(--surface);border-radius:18px;margin:4px 0 8px;padding:0 12px 10px;box-shadow:0 3px 14px #09174208;overflow:hidden}
+#choiceCard:has([aria-expanded=false]){padding-bottom:0}
+#choiceCard button{font-family:inherit;min-width:0}
+.choiceTop{display:flex;align-items:center;justify-content:space-between;width:100%;gap:10px;padding:0;background:none;color:var(--accent);min-height:38px;font-size:13px;font-weight:600;text-align:left}
+.choiceTop span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.choiceTop small{flex:none;color:var(--dim);font-weight:400;font-size:12px;white-space:pre}
+.choiceBody{overflow:auto;max-height:min(35vh,calc(var(--visible,100vh)*.35));overscroll-behavior:contain;scrollbar-width:thin;padding:0 1px 2px}
+.choiceTitle{font-size:16px;line-height:1.45;font-weight:600;white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 10px}
+.choiceOptions{display:grid;gap:6px}
+.choiceOption{display:flex;align-items:center;justify-content:flex-start;gap:10px;width:100%;padding:10px 12px;min-height:44px;background:var(--wash);color:var(--ink);text-align:left;font-size:15px;line-height:1.4;border:1px solid transparent;border-radius:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+.choiceOption i{flex:none;width:17px;height:17px;border-radius:50%;border:1.5px solid var(--dim);display:grid;place-items:center}
+.choiceOption[aria-pressed=true]{background:var(--light);border-color:var(--accent)}
+.choiceOption[aria-pressed=true] i{border-color:var(--accent)}
+.choiceOption[aria-pressed=true] i:after{content:"";width:9px;height:9px;border-radius:50%;background:var(--accent)}
+.choiceOption small{display:block;font-size:13px;margin-top:3px;color:var(--dim)}
+.choiceText{display:block;resize:none;padding:10px 12px;width:100%;margin-top:7px;font:inherit;font-size:16px;line-height:1.35;min-height:44px;border-radius:12px;border:1px solid var(--muted);background:var(--surface);color:var(--ink)}
+.choiceText:focus{outline:none;border-color:var(--accent)}
+.choiceActions{display:flex;align-items:center;gap:8px;margin-top:8px}
+.choiceNote{flex:1;min-width:0;font-size:12px;line-height:1.4;color:var(--dim);overflow-wrap:anywhere}
+.choiceSend,.choicePrev{flex:none;font-size:14px;border-radius:20px;min-height:40px;padding:0 16px}
+.choiceSend:disabled{opacity:.45}
+.choicePrev{background:var(--wash);color:var(--ink);padding:0 10px}
+#bottom:has(#choiceCard:not([hidden])){max-height:78%}
+#shell:has(#choiceCard:not([hidden])) #toast{top:calc(60px + env(safe-area-inset-top));bottom:auto}
+.typing #choiceCard .choiceBody{max-height:calc(var(--visible,100vh)*.3)}

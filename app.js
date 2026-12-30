@@ -280,7 +280,7 @@ function layout(){
   if(zoomed)return
   const height=Math.round(vv?.height||innerHeight), width=Math.round(vv?.width||innerWidth)
   if(!height||!width)return
-  const focused=document.activeElement===composer
+  const focused=document.activeElement===composer||document.activeElement?.classList.contains('choiceText')
   if(Math.abs(width-baseWidth)>48){baseline=0;baseWidth=width}
   if(!focused&&!keyboard)baseline=height
   baseline=Math.max(baseline,height,innerHeight)
@@ -1197,6 +1197,7 @@ function updateInput(){
   $('stop').disabled=busy||!paired
   $('send').disabled=busy||!paired||!writable||(!$('input').value.trim()&&!chosen().length)
   for(const k of ['pick','chooseModel','modelBadge','moreTools','stopPC','outputs'])$(k).disabled=busy||!paired
+  if(!$('choiceCard').hidden)$('choiceCard').sync?.()
   $('inbox').disabled=busy
   $('back').disabled=busy&&openingId===null
   original.disabled=busy||!paired
@@ -1257,11 +1258,104 @@ function syncThinking(t,working){
   else writeText($('thinkingTime'),'思考中…')
 }
 document.addEventListener('visibilitychange',tickThinking)
+// Answers stay separate from the conversation composer and never auto-submit.
+const choiceDrafts=new Map()
+function choiceDraft(t){
+  const key=t.id+':'+t.choice.key
+  if(!choiceDrafts.has(key)){
+    choiceDrafts.set(key,{page:0,values:t.choice.questions.map(()=>({index:null,text:''})),fold:false})
+    if(choiceDrafts.size>24)choiceDrafts.delete(choiceDrafts.keys().next().value)
+  }
+  return choiceDrafts.get(key)
+}
+function drawChoice(t){
+  const card=$('choiceCard'),g=t.choice
+  if(!g?.questions?.length){
+    if(card.dataset.thread===t.id)choiceDrafts.delete(card.dataset.token)
+    card.hidden=true;card.replaceChildren();card.dataset.stamp='';card.sync=null
+    return
+  }
+  const state=choiceDraft(t),token=t.id+':'+g.key
+  const stamp=JSON.stringify([token,g.mode,state.page,!!g.canQueue,state.fold])
+  if(card.dataset.stamp===stamp)return
+  card.dataset.stamp=stamp;card.dataset.token=token;card.dataset.thread=t.id
+  card.replaceChildren();card.hidden=false
+  if(!state.fold)$('bottom').scrollTop=0
+  card.onpointerdown=e=>{if(e.target.closest('button')&&document.activeElement?.classList.contains('choiceText'))e.preventDefault()}
+  const n=state.page,q=g.questions[n],value=state.values[n],last=n===g.questions.length-1
+  const top=el('button','choiceTop','')
+  top.type='button';top.setAttribute('aria-expanded',String(!state.fold))
+  top.append(el('span','',state.fold?q.title:'等待你回答'),el('small','',(g.questions.length>1?(n+1)+' / '+g.questions.length+'   ':'')+(state.fold?'展开':'收起')))
+  top.onclick=()=>{state.fold=!state.fold;drawChoice(snapshot)}
+  card.append(top)
+  if(state.fold)return
+  const area=el('div','choiceBody',''),question=el('div','choiceTitle',q.title)
+  question.id='choiceTitle';area.append(question)
+  const options=el('div','choiceOptions','')
+  options.setAttribute('role','group');options.setAttribute('aria-labelledby',question.id)
+  area.append(options)
+  const controls=el('div','choiceActions','')
+  const send=el('button','choiceSend solid',!last?'下一题':g.mode==='queue'?'排队发送':g.mode==='followup'?'发送到原对话':'提交回答')
+  send.type='button'
+  let field
+  function markChoice(){
+    Array.from(options.children).forEach((b,i)=>b.setAttribute('aria-pressed',String(value.index===i)))
+    send.disabled=busy||!paired||state.sending||(!Number.isInteger(value.index)&&!value.text.trim())||
+      (last&&g.mode==='queue'&&!g.canQueue)
+  }
+  for(const [i,opt] of q.options.entries()){
+    const btn=el('button','choiceOption','');btn.type='button'
+    const copy=el('span','',opt.label)
+    if(opt.description)copy.append(el('small','',opt.description))
+    btn.append(el('i','',''),copy)
+    btn.onclick=()=>{value.index=i;value.text='';if(field){field.value='';field.blur()}markChoice()}
+    options.append(btn)
+  }
+  if(q.custom){
+    field=el('textarea','choiceText','')
+    field.rows=1;field.maxLength=3000;field.autocomplete='off'
+    field.placeholder=q.options.length?'或输入其他回答':'输入你的回答'
+    field.setAttribute('aria-label',field.placeholder);field.value=value.text
+    field.addEventListener('focus',settleComposer);field.addEventListener('blur',settleComposer)
+    field.onfocus=field.oninput=()=>{value.index=null;value.text=field.value;markChoice()}
+    area.append(field)
+  }
+  if(n){
+    const prev=el('button','choicePrev','上一题');prev.type='button'
+    prev.onclick=()=>{state.page--;drawChoice(snapshot)}
+    controls.append(prev)
+  }
+  const note=el('small','choiceNote',g.mode==='queue'?(g.canQueue?'电脑正占用对话，回答将排队':'暂时无法排队，请在电脑查看'):g.mode==='followup'?'本轮已结束，回答将继续原对话':'')
+  note.setAttribute('role','status')
+  controls.append(note,send);card.append(area,controls)
+  send.onclick=async()=>{
+    if(send.disabled||state.sending||busy||!paired||current!==t.id||snapshot?.choice?.key!==g.key)return
+    if(!last){state.page++;drawChoice(snapshot);return}
+    const answers=state.values.map(v=>Number.isInteger(v.index)?{index:v.index}:{text:v.text.trim()})
+    const session=ws
+    state.sending=true;busy=true;updateInput();note.textContent='正在提交…'
+    try{
+      const result=await ask({op:'answer',id:t.id,key:g.key,mode:g.mode,queue:g.mode==='queue',answers})
+      if(!result?.ok)throw Error('未确认提交，请刷新核对。')
+      choiceDrafts.delete(token)
+      if(session===ws&&current===t.id&&snapshot?.choice?.key===g.key){
+        renderChat({...snapshot,choice:null,draft:undefined,...(result.queued?{state:'queued',queuePreview:result.queuePreview||'已提交回答'}:{})})
+        toast(result.queued?'回答已排队，等待电脑接收':'已提交回答')
+      }
+    }catch(e){if(session===ws&&current===t.id){note.textContent=e.message;toast(e.message)}}
+    finally{
+      state.sending=false
+      if(session===ws||!ws){busy=false;updateInput();refresh();pollInbox()}
+    }
+  }
+  card.sync=()=>{for(const el of card.querySelectorAll('button,textarea'))el.disabled=busy||!paired;markChoice()}
+  markChoice()
+}
 function taskUI(t){
   const pending=t.state==='queued'&&t.queuePreview!==null
-  const working=paired&&!t.approval&&(t.working??['desktop','running','queued'].includes(t.state))
+  const working=paired&&!t.approval&&!t.choice&&(t.working??['desktop','running','queued'].includes(t.state))
   syncThinking(t,working)
-  $('emptyChat').hidden=!!t.items.length||working||pending||!!t.approval
+  $('emptyChat').hidden=!!t.items.length||working||pending||!!t.approval||!!t.choice
   const bar=$('pendingBar')
   bar.hidden=!pending
   if(pending){
@@ -1323,6 +1417,7 @@ function renderChat(t,first=false){
     $('allow').textContent=a.kind==='本轮权限'?'允许本轮':'允许这次'
   }
   drawInbox(inboxItems)
+  drawChoice(t)
   taskUI(t)
   updateInput()
   if(atBottom&&(first||hash!==previousHash||prevState!==t.state)){messages.scrollTop=messages.scrollHeight;$('jumpEnd').hidden=true}
@@ -1561,7 +1656,7 @@ const chatPage=$('chat')
 shell.classList.toggle('installed',standalone)
 let edgeTipShown=false
 function edgeTip(){
-  if(!standalone||edgeTipShown||!$('toast').hidden||snapshot?.approval||$('sheet').open)return
+  if(!standalone||edgeTipShown||!$('toast').hidden||snapshot?.approval||snapshot?.choice||$('sheet').open)return
   edgeTipShown=true
   try{
     if(localStorage.getItem('pocket-edge-tip-37'))return
@@ -1763,7 +1858,7 @@ function drawInbox(rows){
   const other=rows.filter(r=>r.id!==(openingId||current))
   const btn=$('inbox')
   btn.hidden=!paired||activeView==='gate'||!other.length
-  btn.textContent=other.length?'待审批 '+other.length+' · '+other[0].title+' ›':''
+  btn.textContent=other.length?(other[0].kind==='question'?'待回答 ':'待审批 ')+other.length+' · '+other[0].title+' ›':''
   btn.disabled=busy
 }
 $('inbox').onclick=()=>{
@@ -1829,10 +1924,11 @@ async function pollInbox(){
   inboxBusy=true
   const session=ws
   try{
-    const {pending,notice}=await ask({op:'approvals',pushVersion:51,surface:homeSlot?'home':'browser',
+    const {pending,notice,questions=[]}=await ask({op:'approvals',pushVersion:51,surface:homeSlot?'home':'browser',
       permission:window.Notification?.permission||'unknown',shown:shownReceipt,...phonePush})
     if(session!==ws||!paired||!Array.isArray(pending))return
-    drawInbox(pending)
+    drawInbox([...pending,...questions])
+    if(current&&(questions.find(q=>q.id===current)?.key||'')!==(snapshot?.choice?.key||''))refresh()
     replyBanner(notice)
     if(current&&(pending.find(r=>r.id===current)?.key||'')!==(snapshot?.approval?.key||''))refresh()
   }catch{}finally{inboxBusy=false}
@@ -2086,6 +2182,7 @@ function expired(){
   $('replyBanner').hidden=true;shownReceipt=lastBanner='';phonePush={registered:false,worker:false}
   userClosed=true;paired=false;raw='';record=null;current='';snapshot=null;drafts.clear();picks.clear();prefs.clear();dirty.clear();conflicts.clear();versions.clear();clearTimeout(draftTimer);$('sheet').close();$('attachments').replaceChildren()
   $('entries').replaceChildren();$('activity').hidden=$('pendingBar').hidden=true;$('pendingText').textContent='';$('list').replaceChildren();$('input').value=''
+  choiceDrafts.clear();drawChoice({})
   $('permission').querySelector('pre').textContent=''
   if(isPages){dbOp('del').catch(()=>{});$('joinHome').hidden=false;$('joinNow').disabled=false}status('未配对');gate('需要重新配对','配对已到期或被撤销。请扫描电脑或主设备上的新二维码。')
 }
