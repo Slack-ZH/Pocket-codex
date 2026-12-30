@@ -1710,7 +1710,7 @@ function showJoin(message=''){
   resetAddress();userClosed=true;ticket=null;raw='';gist=''
   $('joinHome').hidden=false;$('joinNow').disabled=false
   status('未配对')
-  gate(message?'连接码不可用':'连接你的电脑',message||(standalone?'主屏幕首次使用需要授权，Safari 会保持配对。':'首次使用请扫描电脑配对码。添加平板请扫描手机「设备管理」中的二维码。'))
+  gate(message?'连接码不可用':'连接你的电脑',message||(standalone?'此主屏幕应用里没有配对记录。如果 Safari 还能连接，请在它的侧边栏点「连接本机主屏幕」。':'这个浏览器里没有配对记录。已配对过请先从原来的主屏幕图标或浏览器打开。首次使用请扫描电脑配对码。'))
 }
 $('joinNow').onpointerdown=e=>e.preventDefault()
 $('joinHome').onsubmit=e=>{
@@ -1729,7 +1729,7 @@ $('shareHome').onclick=async()=>{
   const body=sheet('连接主屏幕')
   const explanation=el('p','','只在你自己的主屏幕应用里粘贴。拿到此码的人可以控制电脑，请勿转发或截图。两分钟内有效，只能用一次。')
   const create=el('button','solid','生成一次性连接码')
-  const help=el('p','','复制后，从主屏幕打开 Pocket Codex，粘贴并点「连接主屏幕」。')
+  const help=el('p','','复制后，从主屏幕打开 Pocket Codex，粘贴并点「连接此设备」。')
   body.append(explanation,create,help)
   create.onclick=async()=>{
     create.disabled=true
@@ -1850,12 +1850,21 @@ async function boxKey(b){
 function dbOp(action,value){
   return new Promise((resolve,reject)=>{
     const opening=indexedDB.open('pocket-codex-v3:'+pageURL,1)
+    let abandoned=false
+    const timer=action==='get'?setTimeout(()=>{
+      abandoned=true;reject(Error('读取配对超时'))
+    },3500):0
+    function fail(error){clearTimeout(timer);reject(error)}
     opening.onupgradeneeded=()=>opening.result.createObjectStore('pair')
-    opening.onerror=()=>reject(opening.error)
+    opening.onerror=()=>fail(opening.error)
     opening.onsuccess=()=>{
-      const db=opening.result,tx=db.transaction('pair',action==='get'?'readonly':'readwrite'),s=tx.objectStore('pair')
-      let r
+      const db=opening.result
+      if(abandoned){db.close();return}
+      db.onversionchange=()=>db.close()
+      let tx,r
       try{
+        tx=db.transaction('pair',action==='get'?'readonly':'readwrite')
+        const s=tx.objectStore('pair')
         if(action==='update'){
           // A delayed write must never restore a removed or replaced pairing.
           r=s.get('device')
@@ -1866,9 +1875,9 @@ function dbOp(action,value){
             }
           }
         }else r=action==='get'?s.get('device'):action==='del'?s.delete('device'):s.put(value,'device')
-      }catch(e){db.close();reject(e);return}
-      tx.oncomplete=()=>{db.close();resolve(r.result)}
-      tx.onabort=()=>{db.close();reject(tx.error)}
+      }catch(e){db.close();fail(e);return}
+      tx.oncomplete=()=>{db.close();clearTimeout(timer);resolve(r.result)}
+      tx.onabort=()=>{db.close();fail(tx.error)}
     }
   })
 }
@@ -1975,10 +1984,28 @@ async function discover(box){
     throw Error(fetchError)
   }finally{clearTimeout(to)}
 }
+let readingPair=false,retryPairRead=false
 async function prepare(){
   if(window.top!==window.self){gate('请直接打开网页','此页面不能嵌入其他网站。');return}
   if(isPages&&!scan){
-    try{record=await dbOp('get')}catch{}
+    if(readingPair)return
+    readingPair=true;retryPairRead=false;userClosed=true
+    $('joinHome').hidden=true
+    gate('正在读取配对','正在检查这台设备上的配对记录。')
+    try{
+      try{record=await dbOp('get')}
+      catch{
+        await new Promise(resolve=>setTimeout(resolve,350))
+        record=await dbOp('get')
+      }
+    }catch{
+      retryPairRead=true
+      status('读取失败')
+      gate('暂时无法读取配对','请在原来的浏览器或主屏幕应用中重试。如果仍然失败，请检查是否使用了无痕浏览。无需解除电脑配对。',true)
+      $('retry').textContent='重新读取配对'
+      return
+    }finally{readingPair=false}
+    $('retry').textContent='重新连接'
     if(/^device=PC35\.[a-z0-9-]{1,63}\.[\w-]{43}$/.test(fragment)){
       if(!record||record.until*1000<=Date.now()||(record.deviceId&&confirm('此浏览器已关联设备。要更换连接吗？'))){
         record=null;showJoin();$('homeCode').value=fragment.slice(7)
@@ -1996,6 +2023,7 @@ async function prepare(){
       }
     }
   }
+  userClosed=false
   await connect()
 }
 
@@ -2307,7 +2335,8 @@ $('changeDevice').onclick=()=>{
   }
 }
 function retryConnection(){
-  if(paired||connecting||ticket)return
+  if(paired||connecting||ticket||readingPair)return
+  if(retryPairRead){startConnection();return}
   userClosed=false
   if(isPages&&Date.now()>=blockedUntil){
     refreshAddress=!!record&&!yieldedSlot;nextRead=0
@@ -2322,4 +2351,8 @@ setInterval(()=>{tick++;if(record&&record.until*1000<=Date.now()){if(ws)ws.close
   if(noticeId){if(tick%3===0)followNotice();return}
   if(tick%2===0||current&&['desktop','running','unknown','queued'].includes(snapshot?.state))refresh()
 },1800)
-prepare().catch(()=>gate('连接失败','请重新扫码或使用系统浏览器打开。',true))
+async function startConnection(){
+  try{await prepare()}
+  catch{gate('连接失败','请在原来的浏览器或主屏幕应用中重试。',true)}
+}
+startConnection()
