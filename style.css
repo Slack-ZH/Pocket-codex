@@ -1093,3 +1093,15 @@ pre{background:var(--code);color:var(--ink);font-size:14px;tab-size:2}
  :root[data-ui=glass]:not([data-palette=white]){--bg:#0e1622;--surface:#1b2a3eeb;--sheet:#1a293beb;--ink:#f3f7ff;--dim:#aabbd1;--muted:#38506d;--wash:#21354f;--light:#1d416a;--press:#27486e;--chrome:#182a43;--paper:#101820;--sky:#274a78;--dawn:#202b4d;--water:#185386;--aqua:#1a788e;--rim:#abd5ff36;--soft-shadow:0 12px 31px #00000042,0 2px 7px #0003;--depth:0 16px 38px #00000055,0 3px 8px #0004;--card:0 4px 14px #00000024;--bubble:linear-gradient(145deg,#1174e9,#075bd2)}
  :root[data-ui=glass][data-palette=green]{--surface:#19352ee8;--sheet:#1b332eea;--ink:#effcf7;--dim:#aec8bd;--wash:#204b40;--light:#1b5646;--chrome:#12362e;--paper:#101c19}
 }
+
+/* Keep the compact menu inside the viewport even in landscape. */
+#shell header button.brand{background:none;border:0;color:inherit;padding:0;min-height:44px;opacity:1}
+#sheet.threadMenuSheet{inset:auto;max-height:calc(100dvh - 24px);overflow:auto;width:min(244px,calc(100vw - 24px))}
+#sheet.threadMenuSheet #sheetBody .threadAction{min-height:44px;gap:5px;padding:8px 6px;justify-content:center}
+:root[data-ui=glass] #sheet.threadMenuSheet #sheetBody .threadAction::before{--sz:16px;flex:none}
+:root[data-ui=glass] #list .thread.unread .replyDot{margin-right:-2px}
+:root[data-ui=glass] #sheetBody .threadAction[data-action=unpin]::before{--sym:var(--pc-pin);transform:rotate(30deg)}
+:root[data-ui=glass] #sheetBody .threadAction[data-action=moveProject]::before{--sym:var(--pc-folder)}
+:root[data-ui=glass] #sheetBody .threadAction[data-action=fork]::before{--sym:url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2024%2024%22%20fill=%22none%22%20stroke=%22black%22%20stroke-width=%221.75%22%20stroke-linecap=%22round%22%20stroke-linejoin=%22round%22%3E%3Cpath%20d=%22M6%207v10m0-4c0-5%2011-2%2011-6M8%205a2%202%200%201%200-4%200%202%202%200%201%200%204%200M8%2019a2%202%200%201%200-4%200%202%202%200%201%200%204%200M19%205a2%202%200%201%200-4%200%202%202%200%201%200%204%200%22/%3E%3C/svg%3E")}
+:root[data-ui=glass] #sheetBody .threadAction[data-action=delete]::before{--sym:url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2024%2024%22%20fill=%22none%22%20stroke=%22black%22%20stroke-width=%221.75%22%20stroke-linecap=%22round%22%20stroke-linejoin=%22round%22%3E%3Cpath%20d=%22M3.5%206h17M9%206V3h6v3M5%206l1%2014h12l1-14M10%2010v6M14%2010v6%22/%3E%3C/svg%3E");color:inherit}
+@media(prefers-color-scheme:dark){#sheet.threadMenuSheet #sheetBody .threadAction.danger{color:#ff888b}}

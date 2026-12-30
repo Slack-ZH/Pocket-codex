@@ -17,11 +17,12 @@ function syncDrawer(){
   $('drawerDeviceHint').textContent=companion?'已关联':'添加平板'
   $('drawerNotifications').hidden=companion
   $('drawerNotificationCheck').hidden=$('pushCheck')?.hidden!==false
-  $('drawerNotifications').disabled=$('pushToggle')?.hidden!==false
+  $('drawerNotifications').disabled=$('pushToggle').hidden||$('pushToggle').disabled
 }
 function openDrawer(){
   if(activeView!=='home')return
   clearTimeout(drawerTimer);drawerOpen=true
+  $('brand').setAttribute('aria-expanded','true')
   $('sideDrawer').hidden=false;$('drawerScrim').hidden=false
   $('sideDrawer').classList.remove('closing');$('drawerScrim').classList.remove('closing')
   $('sideDrawer').classList.add('open');$('drawerScrim').classList.add('open')
@@ -30,6 +31,7 @@ function openDrawer(){
 }
 function closeDrawer(){
   if(!drawerOpen&&$('sideDrawer').hidden)return
+  $('brand').setAttribute('aria-expanded','false')
   clearTimeout(drawerTimer);drawerOpen=false;$('sideDrawer').classList.remove('open');$('drawerScrim').classList.remove('open')
   $('sideDrawer').classList.add('closing');$('drawerScrim').classList.add('closing')
   $('sideDrawer').setAttribute('aria-hidden','true');$('home').inert=false
@@ -42,6 +44,7 @@ function openDrawerDiagnostics(){
   body.append(list,el('p','modelNote','这里只显示当前手机的连接和同步状态，不会显示配对密钥。'))
 }
 function drawerGestureStart(e){
+  drawerTouch=null
   if(activeView!=='home'||$('sheet').open||e.touches.length!==1)return
   const p=e.touches[0]
   if(drawerOpen){
@@ -58,7 +61,7 @@ function drawerGestureMove(e){
   if(!g||e.touches.length!==1||!p||p.identifier!==g.id)return
   const dx=p.clientX-g.x,dy=Math.abs(p.clientY-g.y)
   if(!g.locked){
-    if(Math.max(dx,dy)<8)return
+    if(Math.max(Math.abs(dx),dy)<8)return
     if((g.mode==='open'&&dx<=0)||(g.mode==='close'&&dx>=0)||Math.abs(dx)<dy*1.2){drawerTouch=null;return}
     g.locked=true
   }
@@ -75,13 +78,13 @@ document.addEventListener('touchstart',drawerGestureStart,{passive:true,capture:
 document.addEventListener('touchmove',drawerGestureMove,{passive:false,capture:true})
 document.addEventListener('touchend',drawerGestureEnd,{passive:false,capture:true})
 document.addEventListener('touchcancel',()=>{drawerTouch=null},{passive:true,capture:true})
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&drawerOpen){e.preventDefault();closeDrawer()}})
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&drawerOpen&&!$('sheet').open){e.preventDefault();closeDrawer()}})
 $('drawerScrim').onclick=closeDrawer
 $('drawerRefresh').onclick=()=>{if(!paired){resumeConnection();return}refresh(true)}
 $('drawerReconnect').onclick=()=>{if(paired){wakePhone();refresh(true)}else retryConnection()}
-$('drawerNotifications').onclick=()=>{$('pushToggle').click();setTimeout(syncDrawer,80)}
+$('drawerNotifications').onclick=()=>$('pushToggle').click()
 $('drawerNotificationCheck').onclick=()=>{$('pushCheck').click();syncDrawer()}
-$('drawerAppearance').onclick=()=>{$('palette').click()}
+$('brand').onclick=openDrawer
 $('drawerShare').onclick=()=>{$('shareHome').click()}
 $('drawerDevices').onclick=openDevices
 async function openDevices(){
@@ -164,11 +167,11 @@ $('drawerGuide').onclick=()=>{
   body.append(list)
 }
 $('drawerReload').onclick=()=>{closeDrawer();setTimeout(()=>location.reload(),230)}
-$('drawerAbout').onclick=()=>{const body=sheet('关于 Pocket Codex');body.append(el('p','modelNote','网页版 68'),el('p','modelNote','用于查看 Codex 对话、发送消息、接收任务状态和通知。'))}
+$('drawerAbout').onclick=()=>{const body=sheet('关于 Pocket Codex');body.append(el('p','modelNote','网页版 71'),el('p','modelNote','用于查看 Codex 对话、发送消息、接收任务状态和通知。'))}
 function setPalette(choice){
   savedPalette=choice
   const name=paintPalette(choice)
-  $('palette').setAttribute('aria-label','配色设置，当前为'+paletteNames[name])
+  $('drawerAppearance').setAttribute('aria-label','外观配色，当前为'+paletteNames[name])
   for(const b of document.querySelectorAll('.paletteOption'))b.setAttribute('aria-pressed',String(b.dataset.choice===name))
 }
 setPalette(savedPalette)
@@ -185,7 +188,7 @@ window.addEventListener('storage',e=>{
   if(e.key===paletteKey){setPalette(e.newValue);syncDrawer()}
   if(e.key===uiStyleKey)applyUIStyle(e.newValue)
 })
-$('palette').onclick=()=>{
+$('drawerAppearance').onclick=()=>{
   const body=sheet('配色设置')
   const group=el('div','paletteChoices','')
   const note=el('p','','云白始终保持浅色，其他配色跟随系统。')
@@ -244,6 +247,7 @@ function show(name,fromSwipe=false){
   for(const id of ['gate','home','chat'])$(id).hidden=name!==id
   $('shell').dataset.view=name
   $('brand').hidden=name==='chat'
+  $('brand').disabled=name!=='home'
   $('back').hidden=$('title').hidden=name!=='chat'
   expandTools(false)
   if(name==='chat'){
@@ -590,18 +594,31 @@ function renderList(data){
   $('list').removeAttribute('aria-busy')
 }
 let pressed=null,touchRow=null,clickGuard=null,holdTimer=0,holdTriggered=false
+// A compatibility click after a long press may land on the new backdrop, an
+// action, or the original row. A fresh input must work immediately, even if
+// the previous finger stayed down for several seconds.
+let guardHoldClick=false
+for(const type of ['pointerdown','touchstart','keydown']){
+  document.addEventListener(type,()=>{guardHoldClick=false},{capture:true,passive:true})
+}
+document.addEventListener('click',e=>{
+  if(!guardHoldClick||!e.detail||!e.target.closest('#sheet,#list'))return
+  e.preventDefault();e.stopImmediatePropagation()
+},true)
+list.addEventListener('contextmenu',e=>{
+  if(e.target.closest('.thread')&&(touchRow||guardHoldClick))e.preventDefault()
+})
 // A tap that stops inertial scrolling may never synthesize "click" on mobile.
 list.addEventListener('touchstart',e=>{
   clickGuard=null
   clearTimeout(holdTimer);holdTimer=0;holdTriggered=false
   const row=e.target.closest('.thread'),p=e.touches[0]
-  if(row){
+  if(row&&e.touches.length===1){
     clearTimeout(releaseTimer);holding=true
     holdTimer=setTimeout(()=>{
-      if(!touchRow||moved(touchRow,p)||activeView!=='home'||busy)return
-      holdTriggered=true
+      if(!touchRow||moved(touchRow,p)||activeView!=='home'||busy||!paired||drawerOpen||$('sheet').open)return
+      holdTriggered=true;guardHoldClick=true;drawerTouch=null
       if(navigator.vibrate)navigator.vibrate(18)
-      clickGuard={row:touchRow.row,until:performance.now()+700}
       openThreadMenu(touchRow.row.dataset.id,{x:touchRow.x,y:touchRow.y})
     },520)
   }
@@ -618,7 +635,11 @@ list.addEventListener('touchend',e=>{
   const t=touchRow,p=e.changedTouches[0];touchRow=null
   clearTimeout(holdTimer);holdTimer=0
   finishPress()
-  if(holdTriggered){holdTriggered=false;return}
+  if(holdTriggered){
+    holdTriggered=false
+    if(e.cancelable)e.preventDefault()
+    return
+  }
   if(!t||e.touches.length||moved(t,p)||performance.now()-t.time>580){
     const row=e.target.closest('.thread')
     if(row)clickGuard={row,until:performance.now()+410}
@@ -769,13 +790,13 @@ function threadActionButton(label,action,options={}){
   const b=el('button','threadAction '+(options.danger?'danger':''),label)
   b.type='button';b.dataset.action=action
   if(options.hint)b.append(el('small','',options.hint))
-  b.onclick=()=>runThreadAction(action,options)
+  b.onclick=()=>runThreadAction(action,options,b)
   return b
 }
 function placeThreadMenu(point={}){
   const panel=$('sheet')
   if(!panel.open||!panel.classList.contains('threadMenuSheet'))return
-  const r=panel.getBoundingClientRect(),gap=10
+  const r={width:panel.offsetWidth,height:panel.offsetHeight},gap=10
   const x=Number.isFinite(point.x)?point.x:innerWidth/2
   const y=Number.isFinite(point.y)?point.y:innerHeight/2
   const left=Math.max(12,Math.min(innerWidth-r.width-12,x-r.width/2))
@@ -787,7 +808,7 @@ function openThreadMenu(id,point={}){
   if(!paired||busy)return
   const t=rowsData.find(row=>row.id===id)
   if(!t)return
-  const body=sheet('')
+  const body=sheet(t.title||'新对话')
   $('sheet').classList.add('threadMenuSheet')
   body.append(threadActionButton(t.pinned?'取消置顶':'置顶',t.pinned?'unpin':'pin'))
   body.append(threadActionButton('重命名','rename'))
@@ -809,21 +830,29 @@ function openProjectMenu(id){
   body.append(list)
   for(const button of list.children)button.dataset.threadId=id
 }
-async function runThreadAction(action,options={}){
-  const id=options.threadId||document.querySelector('#sheetBody .threadAction')?.dataset.threadId
+async function runThreadAction(action,options,button){
+  const id=button.dataset.threadId
   if(!id)return
-  if(action==='moveProject'){openProjectMenu(id);return}
+  if(action==='moveProject'&&!Object.hasOwn(options,'projectId')){openProjectMenu(id);return}
   if(action==='rename'){
     const t=rowsData.find(row=>row.id===id),name=window.prompt('新的对话名称',t?.title||'')
     if(name===null)return
     options={...options,name}
   }
   if(action==='delete'&&!window.confirm('删除后电脑端和手机端都会移除这条对话，确定继续吗？'))return
-  const button=document.activeElement
-  if(button?.classList.contains('threadAction'))button.disabled=true
+  const controls=$('sheetBody').querySelectorAll('.threadAction')
+  for(const control of controls)control.disabled=true
   try{
     const result=await ask({op:'threadAction',id,action,confirm:action==='delete',name:options.name,projectId:options.projectId,readVersion:options.readVersion})
+    if(action==='markUnread'){
+      const row=rowsData.find(t=>t.id===id)
+      if(row?.target){
+        seenReplies.set(row.target,{turn:row.published,pending:true})
+        saveReceipts()
+      }
+    }
     if(result?.threads)renderList(result)
+    if(!button.isConnected||!$('sheet').open)return
     dismissSheet()
     if(action==='fork'&&result?.forkedId){toast('已创建分叉对话');openChat(result.forkedId)}
     else if(action==='delete')toast('对话已删除')
@@ -832,7 +861,7 @@ async function runThreadAction(action,options={}){
     else if(action==='rename')toast('名称已更新')
     else if(action==='moveProject')toast('项目已更新')
     else if(action==='markUnread')toast('已标记为未读')
-  }catch(e){toast(e.message);if(button)button.disabled=false}
+  }catch(e){toast(e.message);for(const control of controls)control.disabled=false}
 }
 const panel=$('sheet')
 let sheetDrag=null,sheetTimer=0
@@ -884,7 +913,8 @@ $('dismiss').onclick=dismissSheet
 $('sheet').addEventListener('click',e=>{
   if(e.target!==$('sheet'))return
   const r=e.target.getBoundingClientRect()
-  if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dismissSheet()
+  const backdrop=document.documentElement.dataset.ui==='glass'&&!panel.classList.contains('threadMenuSheet')
+  if(backdrop||e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dismissSheet()
 })
 $('sheet').addEventListener('cancel',e=>{e.preventDefault();dismissSheet()})
 $('sheet').onclose=()=>{if($('sheet').open)return;$('sheet').classList.remove('modelSheet','threadMenuSheet');$('sheet').style.left='';$('sheet').style.top='';if(downloadURL)URL.revokeObjectURL(downloadURL);downloadURL='';$('sheetBody').replaceChildren()}
@@ -2173,7 +2203,7 @@ $('pushCheck').onclick=async()=>{
 $('pushToggle').onclick=async()=>{
   const btn=$('pushToggle')
   if(!paired||!isPages||!pushAvailable)return
-  btn.disabled=true
+  btn.disabled=true;syncDrawer()
   try{
     if(btn.classList.contains('on')){
       await ask({op:'pushOff'})
@@ -2200,7 +2230,7 @@ $('pushToggle').onclick=async()=>{
     $('pushCheck').hidden=false
     toast('通知将显示任务名和回复预览。可在系统通知设置中隐藏锁屏预览。')
   }catch(e){toast(e.name==='Error'?e.message:'订阅失败，请检查浏览器通知权限和网络。')}
-  finally{btn.disabled=false}
+  finally{btn.disabled=false;syncDrawer()}
 }
 
 function expired(){
