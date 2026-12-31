@@ -167,7 +167,7 @@ $('drawerGuide').onclick=()=>{
   body.append(list)
 }
 $('drawerReload').onclick=()=>{closeDrawer();setTimeout(()=>location.reload(),230)}
-$('drawerAbout').onclick=()=>{const body=sheet('关于 Pocket Codex');body.append(el('p','modelNote','网页版 73'),el('p','modelNote','用于查看 Codex 对话、发送消息、接收任务状态和通知。'))}
+$('drawerAbout').onclick=()=>{const body=sheet('关于 Pocket Codex');body.append(el('p','modelNote','网页版 74'),el('p','modelNote','用于查看 Codex 对话、发送消息、接收任务状态和通知。'))}
 function setPalette(choice){
   savedPalette=choice
   const name=paintPalette(choice)
@@ -259,7 +259,7 @@ function show(name,fromSwipe=false){
     if(name==='home'&&prev==='chat')$('home').scrollTop=homeTop
     if(!fromSwipe)enter($(name),prev==='chat'?-16:0,prev==='gate'?7:0,215)
   }
-  drawInbox(inboxItems);scheduleLayout()
+  scheduleLayout()
 }
 // Use the visible viewport exactly once. Safari can pan it over the layout
 // viewport, while Android may already have resized the layout viewport.
@@ -1270,7 +1270,6 @@ function updateInput(){
   $('send').disabled=busy||!paired||!writable||(!$('input').value.trim()&&!chosen().length)
   for(const k of ['pick','chooseModel','modelBadge','moreTools','stopPC','outputs'])$(k).disabled=busy||!paired
   if(!$('choiceCard').hidden)$('choiceCard').sync?.()
-  $('inbox').disabled=busy
   $('back').disabled=busy&&openingId===null
   original.disabled=busy||!paired
   $('new').disabled=busy||!paired
@@ -1488,7 +1487,6 @@ function renderChat(t,first=false){
     $('allow').hidden=a.canAccept===false;$('deny').hidden=a.canDecline===false
     $('allow').textContent=a.kind==='本轮权限'?'允许本轮':'允许这次'
   }
-  drawInbox(inboxItems)
   drawChoice(t)
   taskUI(t)
   updateInput()
@@ -1829,7 +1827,7 @@ document.addEventListener('touchstart',e=>{
   if(!dir||p.clientX<0||p.clientX>width)return
   const selection=window.getSelection()
   if(selection&&selection.rangeCount&&!selection.isCollapsed)return
-  if(e.target.closest('button,textarea,input,select,a,pre,code,dialog,[contenteditable],#bottom,#inbox,header'))return
+  if(e.target.closest('button,textarea,input,select,a,pre,code,dialog,[contenteditable],#bottom,header'))return
   if(p.clientY<rect.top||p.clientY>rect.bottom)return
   if(!chatPage.contains(e.target)&&e.target!==shell&&e.target!==document.body&&e.target!==document.documentElement)return
   edge={id:p.identifier,dir,x:p.clientX,y:p.clientY,start:performance.now(),route,width:chatPage.offsetWidth,
@@ -1927,36 +1925,7 @@ $('shareHome').onclick=async()=>{
     }catch(e){create.disabled=false;help.textContent=e.message}
   }
 }
-function drawInbox(rows){
-  inboxItems=rows
-  const other=rows.filter(r=>r.id!==(openingId||current))
-  const btn=$('inbox')
-  btn.hidden=!paired||activeView==='gate'||!other.length
-  btn.textContent=other.length?(other[0].kind==='question'?'待回答 ':'待审批 ')+other.length+' · '+other[0].title+' ›':''
-  btn.disabled=busy
-}
-$('inbox').onclick=()=>{
-  const row=inboxItems.find(r=>r.id!==current)
-  if(!row||busy||!paired)return
-  if(current){flushDraft();drafts.set(current,composer.value)}
-  openChat(row.id)
-}
-let shownReceipt='',lastBanner='',bannerTimer=0,phonePush={registered:false,worker:false}
-function replyBanner(notice){
-  if(!notice||!paired||document.hidden||activeView==='gate'||!$('pushToggle').classList.contains('on'))return
-  if(!/^[a-f0-9]{24}$/.test(notice.key)||lastBanner===notice.key||!/^[a-f0-9]{32}$/.test(notice.target))return
-  if(sessionStorageSafe('pc-last-banner')===notice.key)return
-  if(current&&notice.target!==snapshot?.target)refreshOtherReplies(true)
-  const [title,body]=String(notice.body||'').split('\n')
-  if(!title||!body)return
-  lastBanner=notice.key
-  try{sessionStorage.setItem('pc-last-banner',lastBanner)}catch{}
-  const btn=$('replyBanner')
-  writeText(btn.querySelector('strong'),title);writeText(btn.querySelector('span'),body)
-  btn.onclick=()=>{btn.hidden=true;noticeId=notice.target;followNotice()}
-  btn.hidden=false;clearTimeout(bannerTimer)
-  bannerTimer=setTimeout(()=>{btn.hidden=true},6000)
-}
+let shownReceipt='',lastReplyKey='',phonePush={registered:false,worker:false}
 function sessionStorageSafe(key){try{return sessionStorage.getItem(key)}catch{return null}}
 async function verifyPhoneSubscription(session){
   if(!isPages||!homeSlot||!('serviceWorker' in navigator)||!('Notification' in window))return
@@ -2001,9 +1970,12 @@ async function pollInbox(){
     const {pending,notice,questions=[]}=await ask({op:'approvals',pushVersion:51,surface:homeSlot?'home':'browser',
       permission:window.Notification?.permission||'unknown',shown:shownReceipt,...phonePush})
     if(session!==ws||!paired||!Array.isArray(pending))return
-    drawInbox([...pending,...questions])
+    inboxItems=[...pending,...questions]
     if(current&&(questions.find(q=>q.id===current)?.key||'')!==(snapshot?.choice?.key||''))refresh()
-    replyBanner(notice)
+    if(current&&notice?.key&&notice.key!==lastReplyKey&&notice.target!==snapshot?.target){
+      lastReplyKey=notice.key
+      refreshOtherReplies(true)
+    }
     if(current&&(pending.find(r=>r.id===current)?.key||'')!==(snapshot?.approval?.key||''))refresh()
   }catch{}finally{inboxBusy=false}
 }
@@ -2220,7 +2192,7 @@ $('pushToggle').onclick=async()=>{
   try{
     if(btn.classList.contains('on')){
       await ask({op:'pushOff'})
-      phonePush={registered:false,worker:false};$('replyBanner').hidden=true
+      phonePush={registered:false,worker:false}
       btn.classList.remove('on');btn.lastElementChild.textContent='开启任务通知'
       $('pushCheck').hidden=true
       const reg=await navigator.serviceWorker?.getRegistration(pageURL)
@@ -2253,7 +2225,7 @@ function expired(){
   sidebarData={threads:[]};selectedThread='';groupNodes.clear();folded.clear();expanded.clear();searchFolded.clear()
   noticeId='';seenReplies.clear();listEstablished=false;try{localStorage.removeItem(receiptKey)}catch{}
   try{sessionStorage.removeItem('pc-open:'+pageURL)}catch{}
-  $('replyBanner').hidden=true;shownReceipt=lastBanner='';phonePush={registered:false,worker:false}
+  shownReceipt=lastReplyKey='';phonePush={registered:false,worker:false}
   userClosed=true;paired=false;raw='';record=null;current='';snapshot=null;drafts.clear();picks.clear();prefs.clear();dirty.clear();conflicts.clear();versions.clear();clearTimeout(draftTimer);$('sheet').close();$('attachments').replaceChildren()
   $('entries').replaceChildren();$('activity').hidden=$('pendingBar').hidden=true;$('pendingText').textContent='';$('list').replaceChildren();$('input').value=''
   choiceDrafts.clear();drawChoice({})
@@ -2461,8 +2433,7 @@ async function connect(){
       route++;stopOpening();busy=false
       if(!current)show('home')
     }
-    expandTools(false);paired=false;stopThinkingClock();updateInput();status('同步中');drawInbox([]);hasInbox=false
-    $('replyBanner').hidden=true
+    expandTools(false);paired=false;stopThinkingClock();updateInput();status('同步中');inboxItems=[];hasInbox=false
     if($('sheet').open)$('sheet').close()
     if(ticket){showJoin('连接码已使用、过期或电脑暂时离线。请在主设备上重新生成。');return}
     if(e.code===4001){expired();return}
