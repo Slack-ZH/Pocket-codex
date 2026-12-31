@@ -167,7 +167,7 @@ $('drawerGuide').onclick=()=>{
   body.append(list)
 }
 $('drawerReload').onclick=()=>{closeDrawer();setTimeout(()=>location.reload(),230)}
-$('drawerAbout').onclick=()=>{const body=sheet('关于 Pocket Codex');body.append(el('p','modelNote','网页版 72'),el('p','modelNote','用于查看 Codex 对话、发送消息、接收任务状态和通知。'))}
+$('drawerAbout').onclick=()=>{const body=sheet('关于 Pocket Codex');body.append(el('p','modelNote','网页版 73'),el('p','modelNote','用于查看 Codex 对话、发送消息、接收任务状态和通知。'))}
 function setPalette(choice){
   savedPalette=choice
   const name=paintPalette(choice)
@@ -283,7 +283,8 @@ function layoutTools(){
   buttons.forEach((b,i)=>b.style.setProperty('--order',buttons.length-1-i))
   $('tools').classList.toggle('full',buttons.length===4)
 }
-$('moreTools').onpointerdown=e=>e.preventDefault()
+// Preserve editor focus without canceling the touch pointer sequence in WebKit.
+$('moreTools').onmousedown=e=>e.preventDefault()
 $('moreTools').onclick=()=>expandTools(!shell.classList.contains('expanded'))
 // An open tray reuses the composer row. Typing or tapping away restores the draft.
 document.addEventListener('pointerdown',e=>{
@@ -295,7 +296,7 @@ document.addEventListener('keydown',e=>{
     e.preventDefault();expandTools(false);$('moreTools').focus({preventScroll:true})
   }
 })
-$('tools').addEventListener('pointerdown',e=>{
+$('tools').addEventListener('mousedown',e=>{
   if(document.activeElement===composer)e.preventDefault()
 })
 $('tools').addEventListener('click',()=>expandTools(false),true)
@@ -328,6 +329,7 @@ function layout(){
     keyboard=up;shell.classList.toggle('typing',up);expandTools(false)
   }
   shell.classList.toggle('short',up&&height<325)
+  if($('sheet').open&&$('sheet').classList.contains('threadMenuSheet'))placeThreadMenu()
   if(keepReading)messages.scrollTop=top
   if(activeView==='chat'&&atBottom)messages.scrollTop=messages.scrollHeight
 }
@@ -694,7 +696,7 @@ $('find').onkeydown=e=>{
   if(e.key==='Enter')e.target.blur()
   if(e.key==='Escape')$('clearFind').click()
 }
-$('clearFind').onpointerdown=e=>e.preventDefault()
+$('clearFind').onmousedown=e=>e.preventDefault()
 $('clearFind').onclick=()=>{$('find').value='';$('find').oninput();$('find').focus({preventScroll:true})}
 const original=el('button','original','回到原对话')
 original.hidden=true
@@ -793,14 +795,22 @@ function threadActionButton(label,action,options={}){
   b.onclick=()=>runThreadAction(action,options,b)
   return b
 }
-function placeThreadMenu(point={}){
+let threadMenuAnchor={}
+function placeThreadMenu(){
   const panel=$('sheet')
   if(!panel.open||!panel.classList.contains('threadMenuSheet'))return
+  const point=threadMenuAnchor,style=getComputedStyle(panel)
+  const inset=side=>parseFloat(style.getPropertyValue('--menu-'+side))||0
+  const topLimit=(parseFloat(style.getPropertyValue('--pan'))||0)
+  const screenHeight=parseFloat(style.getPropertyValue('--visible'))||innerHeight
+  const minX=inset('left')+12,minY=Math.max(topLimit,inset('top'))+12
   const r={width:panel.offsetWidth,height:panel.offsetHeight},gap=10
+  const maxX=innerWidth-inset('right')-r.width-12
+  const maxY=topLimit+screenHeight-inset('bottom')-r.height-12
   const x=Number.isFinite(point.x)?point.x:innerWidth/2
   const y=Number.isFinite(point.y)?point.y:innerHeight/2
-  const left=Math.max(12,Math.min(innerWidth-r.width-12,x-r.width/2))
-  const top=y+r.height+gap<=innerHeight-12?y+gap:Math.max(12,y-r.height-gap)
+  const left=Math.max(minX,Math.min(maxX,x-r.width/2))
+  const top=Math.max(minY,Math.min(maxY,y+gap<=maxY?y+gap:y-r.height-gap))
   panel.style.left=Math.round(left)+'px'
   panel.style.top=Math.round(top)+'px'
 }
@@ -818,7 +828,8 @@ function openThreadMenu(id,point={}){
   body.append(threadActionButton('归档','archive'))
   body.append(threadActionButton('删除','delete',{danger:true}))
   body.querySelectorAll('.threadAction').forEach(button=>button.dataset.threadId=id)
-  requestAnimationFrame(()=>placeThreadMenu(point))
+  threadMenuAnchor={x:point.x,y:point.y}
+  requestAnimationFrame(placeThreadMenu)
 }
 function openProjectMenu(id){
   const t=rowsData.find(row=>row.id===id),body=sheet('移至项目')
@@ -1342,7 +1353,7 @@ function drawChoice(t){
   card.dataset.stamp=stamp;card.dataset.token=token;card.dataset.thread=t.id
   card.replaceChildren();card.hidden=false
   if(!state.fold)$('bottom').scrollTop=0
-  card.onpointerdown=e=>{if(e.target.closest('button')&&document.activeElement?.classList.contains('choiceText'))e.preventDefault()}
+  card.onmousedown=e=>{if(e.target.closest('button')&&document.activeElement?.classList.contains('choiceText'))e.preventDefault()}
   const n=state.page,q=g.questions[n],value=state.values[n],last=n===g.questions.length-1
   const top=el('button','choiceTop','')
   top.type='button';top.setAttribute('aria-expanded',String(!state.fold))
@@ -1627,6 +1638,8 @@ async function act(op,extra={}){
   }
   finally{busy=false;progress('');drawFiles();updateInput();refresh()}
 }
+// Avoid moving the send button between press and release in the compact queue editor.
+$('send').onmousedown=e=>{if(document.activeElement===composer&&!$('choiceCard').hidden)e.preventDefault()}
 $('compose').onsubmit=e=>{e.preventDefault();if(!composing&&!$('send').disabled)act('send',{text:$('input').value.trim(),queue:snapshot?.canQueue===true})}
 $('input').onkeydown=e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)&&!e.isComposing){e.preventDefault();$('compose').requestSubmit()}}
 $('stop').onclick=()=>act('stop')
@@ -1868,7 +1881,7 @@ function showJoin(message=''){
   status('未配对')
   gate(message?'连接码不可用':'连接你的电脑',message||(standalone?'此主屏幕应用里没有配对记录。如果 Safari 还能连接，请在它的侧边栏点「连接本机主屏幕」。':'这个浏览器里没有配对记录。已配对过请先从原来的主屏幕图标或浏览器打开。首次使用请扫描电脑配对码。'))
 }
-$('joinNow').onpointerdown=e=>e.preventDefault()
+$('joinNow').onmousedown=e=>e.preventDefault()
 $('joinHome').onsubmit=e=>{
   e.preventDefault()
   if(paired||connecting||record||!isPages||ws&&ws.readyState<=1)return

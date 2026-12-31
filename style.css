@@ -1145,3 +1145,76 @@ pre{background:var(--code);color:var(--ink);font-size:14px;tab-size:2}
 :root[data-ui=glass] #sheetBody .threadAction[data-action=fork]::before{--sym:url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2024%2024%22%20fill=%22none%22%20stroke=%22black%22%20stroke-width=%221.75%22%20stroke-linecap=%22round%22%20stroke-linejoin=%22round%22%3E%3Cpath%20d=%22M6%207v10m0-4c0-5%2011-2%2011-6M8%205a2%202%200%201%200-4%200%202%202%200%201%200%204%200M8%2019a2%202%200%201%200-4%200%202%202%200%201%200%204%200M19%205a2%202%200%201%200-4%200%202%202%200%201%200%204%200%22/%3E%3C/svg%3E")}
 :root[data-ui=glass] #sheetBody .threadAction[data-action=delete]::before{--sym:url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2024%2024%22%20fill=%22none%22%20stroke=%22black%22%20stroke-width=%221.75%22%20stroke-linecap=%22round%22%20stroke-linejoin=%22round%22%3E%3Cpath%20d=%22M3.5%206h17M9%206V3h6v3M5%206l1%2014h12l1-14M10%2010v6M14%2010v6%22/%3E%3C/svg%3E");color:inherit}
 @media(prefers-color-scheme:dark){#sheet.threadMenuSheet #sheetBody .threadAction.danger{color:#ff888b}}
+
+/* Keep floating controls within the display cutout and the visible viewport. */
+#sheet.threadMenuSheet{
+ --menu-top:env(safe-area-inset-top,0px);
+ --menu-right:env(safe-area-inset-right,0px);
+ --menu-bottom:env(safe-area-inset-bottom,0px);
+ --menu-left:env(safe-area-inset-left,0px);
+ max-width:calc(100vw - var(--menu-left) - var(--menu-right) - 24px);
+ max-height:calc(var(--visible,100dvh) - var(--menu-top) - var(--menu-bottom) - 24px)
+}
+#sideDrawer{padding-left:calc(14px + env(safe-area-inset-left,0px));width:min(86vw,calc(340px + env(safe-area-inset-left,0px)))}
+:root[data-ui=glass] #sheet:not(.threadMenuSheet){max-width:calc(100vw - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px) - 18px)}
+
+/* Let the question body give up space before the send controls. */
+@media(max-height:600px){
+ :root[data-ui=glass] #shell #chat:has(:is(#choiceCard,#permission):not([hidden])) #log{padding-block:4px}
+}
+:root[data-ui=glass] #shell.typing #chat:has(:is(#choiceCard,#permission):not([hidden])) #log{padding-block:4px}
+:root[data-ui=glass] #shell #chat #bottom:has(:is(#choiceCard,#permission):not([hidden])){
+ display:flex;flex-direction:column;max-height:calc(100% - 8px)
+}
+:root[data-ui=glass] #shell #chat #bottom:has(:is(#choiceCard,#permission):not([hidden]))>*{flex:none}
+:root[data-ui=glass] #shell #chat #bottom #choiceCard:not([hidden]):has(.choiceBody){
+ display:flex;flex-direction:column;flex:0 1 auto;min-height:166px;overflow:visible
+}
+:root[data-ui=glass] #shell #chat #choiceCard :is(.choiceTop,.choiceActions){flex:none}
+:root[data-ui=glass] #shell #chat #choiceCard .choiceBody{flex:0 1 auto;min-height:48px;overflow-y:auto}
+@media(max-height:460px) and (min-width:500px){
+ :root[data-ui=glass] #shell #chat:has(#conflict:not([hidden])) #log{padding-block:4px}
+ :root[data-ui=glass] #shell #chat #bottom:has(#conflict:not([hidden])){max-height:calc(100% - 8px)}
+ :root[data-ui=glass] #shell #chat #conflict{display:flex;align-items:center;justify-content:flex-end;padding:6px 10px 6px 14px;gap:8px}
+ :root[data-ui=glass] #shell #chat #conflict button{flex:none;padding-inline:15px}
+ :root[data-ui=glass] #shell #chat #conflict button:first-child{margin-left:auto}
+ :root[data-ui=glass] #shell #chat #bottom #choiceCard:has(.choiceBody){padding-block:4px 6px;min-height:150px}
+ :root[data-ui=glass] #shell #chat #bottom #choiceCard .choiceActions{margin-top:4px}
+ :root[data-ui=glass] #shell:not(.expanded) #chat #bottom:has(#choiceCard:not([hidden])) #compose:has(#input:enabled){
+  grid-template-columns:44px auto minmax(0,1fr) 44px;grid-template-rows:auto;gap:5px;padding:5px 8px
+ }
+ :root[data-ui=glass] #shell:not(.expanded) #chat #bottom:has(#choiceCard:not([hidden])) #compose:has(#input:enabled) #moreTools{grid-area:1/1}
+ :root[data-ui=glass] #shell:not(.expanded) #chat #bottom:has(#choiceCard:not([hidden])) #compose:has(#input:enabled) #modelBadge{grid-area:1/2;max-width:min(26vw,180px)}
+ :root[data-ui=glass] #shell:not(.expanded) #chat #bottom:has(#choiceCard:not([hidden])) #compose #input:enabled{grid-area:1/3;min-width:0;max-height:44px}
+ :root[data-ui=glass] #shell:not(.expanded) #chat #bottom:has(#choiceCard:not([hidden])) #compose:has(#input:enabled) :is(#send,#stop){grid-area:1/4}
+}
+
+/* The question and the message draft are separate editors. Keep the active one above the keyboard. */
+:root[data-ui=glass] #shell.typing #chat #bottom:has(#choiceCard:not([hidden])){padding-block:3px 5px}
+:root[data-ui=glass] #shell.typing #chat #bottom #choiceCard:has(.choiceBody){
+ min-height:146px;padding-block:3px 5px;margin-block:0
+}
+:root[data-ui=glass] #shell.typing #chat #bottom #choiceCard .choiceTop{min-height:44px}
+:root[data-ui=glass] #shell.typing #chat #bottom #choiceCard .choiceActions{margin-top:2px}
+:root[data-ui=glass] #shell.typing #chat #bottom #choiceCard .choiceBody:has(.choiceText:focus){
+ overflow:hidden;gap:0;max-height:clamp(86px,calc(var(--visible,100dvh) - var(--top) - 213px),280px)
+}
+:root[data-ui=glass] #shell.typing #chat #bottom #choiceCard .choiceBody:has(.choiceText:focus) .choiceTitle{min-height:0;flex-shrink:1;line-height:1.25}
+:root[data-ui=glass] #shell.typing #chat #bottom #choiceCard .choiceBody:has(.choiceText:focus) .choiceOptions{flex-shrink:3}
+:root[data-ui=glass] #shell.typing #chat #bottom #choiceCard .choiceBody:not(:focus-within){grid-auto-rows:max-content}
+:root[data-ui=glass] #shell.typing #chat #bottom #choiceCard .choiceBody:not(:focus-within) :is(.choiceTitle,.choiceOptions){max-height:none;overflow:visible}
+:root[data-ui=glass] #shell.typing.short #inbox{margin-block:2px}
+:root[data-ui=glass] #shell.typing.short #chat #bottom #choiceCard .choiceBody:has(.choiceText:focus) .choiceTitle{max-height:1.25em;flex-shrink:0}
+:root[data-ui=glass] #shell.typing #chat #bottom #choiceCard .choiceText:focus{margin-top:2px}
+:root[data-ui=glass] #shell.typing #chat #bottom:has(.choiceText:focus) #compose{display:none}
+:root[data-ui=glass] #shell.typing #chat:has(#choiceCard:not([hidden])) #jumpEnd{display:none}
+:root[data-ui=glass] #shell.typing #chat #bottom:has(#choiceCard:not([hidden])) #hint{margin-block:0}
+:root[data-ui=glass] #shell.typing:not(.expanded) #chat #bottom:has(#choiceCard:not([hidden])) #compose:has(#input:focus){
+ display:grid;grid-template-columns:44px 44px minmax(0,1fr) 44px;grid-template-rows:auto;gap:3px;padding:4px 6px;margin-top:2px
+}
+:root[data-ui=glass] #shell.typing:not(.expanded) #chat #bottom:has(#choiceCard:not([hidden])) #compose:has(#input:focus) #moreTools{grid-area:1/1}
+:root[data-ui=glass] #shell.typing:not(.expanded) #chat #bottom:has(#choiceCard:not([hidden])) #compose:has(#input:focus) #modelBadge{grid-area:1/2;width:44px;padding:0;justify-content:center}
+:root[data-ui=glass] #shell.typing:not(.expanded) #chat #bottom:has(#choiceCard:not([hidden])) #compose:has(#input:focus) #modelBadge span{font-size:0;gap:0}
+:root[data-ui=glass] #shell.typing:not(.expanded) #chat #bottom:has(#choiceCard:not([hidden])) #compose:has(#input:focus) #modelBadge::after{display:none}
+:root[data-ui=glass] #shell.typing:not(.expanded) #chat #bottom:has(#choiceCard:not([hidden])) #compose #input:focus{grid-area:1/3;min-width:0;max-height:44px;padding-inline:4px}
+:root[data-ui=glass] #shell.typing:not(.expanded) #chat #bottom:has(#choiceCard:not([hidden])) #compose:has(#input:focus) :is(#send,#stop){grid-area:1/4}
