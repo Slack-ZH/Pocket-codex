@@ -545,6 +545,7 @@ function renderList(data){
   const {threads,projects=[],sections=[]}=sidebarData
   if(freshList)trackReplies(threads)
   rowsData=threads
+  if(freshList)flushBackgroundDrafts(threads)
   const all=new Map(threads.filter(t=>t.id).map(t=>[t.id,t])),rest=new Map(all),primary=[]
   const matches=(t,group='')=>!query||[group,t.title,t.folder,t.id,labels[t.kind]].join(' ').toLowerCase().includes(query)
   const redraw=()=>{holding=false;renderList(delayedList||sidebarData)}
@@ -1190,6 +1191,50 @@ $('stopPC').onclick=()=>{if(snapshot?.sharedTurn&&confirm('确定停止电脑端
 
 // Keep the last acknowledged text per chat, separately from unsaved phone edits.
 // A restored desktop process may assign a new revision to that same text.
+// Unacknowledged composer drafts only. The tab copy is bound to this pairing
+// and never contains send operations, approvals, files or question submissions.
+let draftGeneration=0,draftStorageWarned=false
+function draftStoreKey(){return 'pc-drafts-v1:'+pageURL}
+function draftParams(pair,iv){
+  return {name:'AES-GCM',iv,additionalData:encoder.encode(JSON.stringify(['draft-v1',pageURL,pair.gist,pair.deviceId||'',pair.until]))}
+}
+async function cacheDrafts(){
+  const pair=record,gen=++draftGeneration
+  if(!pair?.key)return
+  try{
+    const rows=[]
+    for(const id of dirty){
+      if(drafts.has(id))rows.push([id,drafts.get(id),versions.get(id)??0,draftBases.get(id)??null])
+    }
+    if(!rows.length){sessionStorage.removeItem(draftStoreKey());return}
+    const iv=crypto.getRandomValues(new Uint8Array(12))
+    const encrypted=await crypto.subtle.encrypt(draftParams(pair,iv),pair.key,encoder.encode(JSON.stringify(rows)))
+    if(gen===draftGeneration&&pair===record)
+      sessionStorage.setItem(draftStoreKey(),JSON.stringify([encodeFile(iv),encodeFile(new Uint8Array(encrypted))]))
+  }catch{
+    if(!draftStorageWarned&&dirty.size&&!paired){draftStorageWarned=true;toast('浏览器无法暂存离线草稿。请保持本页打开。')}
+  }
+}
+async function restoreDrafts(pair){
+  try{
+    const saved=sessionStorageSafe(draftStoreKey())
+    if(!saved||pair.until*1000<=Date.now())return
+    const [iv,body]=JSON.parse(saved)
+    const data=await crypto.subtle.decrypt(draftParams(pair,bytes(iv)),pair.key,bytes(body))
+    if(record!==pair)return
+    for(const [id,text,rev,base] of JSON.parse(decoder.decode(data))){
+      if(!id||typeof id!=='string'||typeof text!=='string'||text.length>12000||dirty.has(id))continue
+      drafts.set(id,text);dirty.add(id);versions.set(id,rev)
+      if(typeof base==='string')draftBases.set(id,base)
+    }
+  }catch{} // A different or expired pairing cannot read this tab's drafts.
+}
+function flushBackgroundDrafts(threads){
+  if(!paired||!enabled||!dirty.size)return
+  for(const {id} of threads){
+    if(id!==current&&dirty.has(id)&&!conflicts.has(id)&&!saving.has(id)&&drafts.has(id))saveDraft(id,drafts.get(id))
+  }
+}
 function rememberDraft(id,d){
   versions.set(id,d.rev);draftBases.set(id,d.text)
 }
@@ -1210,7 +1255,8 @@ function syncView(t){
     }
     return
   }
-  conflicts.delete(id);dirty.delete(id);rememberDraft(id,d)
+  conflicts.delete(id);const pending=dirty.delete(id);rememberDraft(id,d)
+  if(pending)cacheDrafts()
   if(composer.value!==d.text){composer.value=d.text;resize()}
   drafts.set(id,d.text)
 }
@@ -1237,6 +1283,7 @@ function saveDraft(id,value){
       }
       rememberDraft(id,res)
       if(drafts.get(id)===value)dirty.delete(id)
+      cacheDrafts()
     }finally{saving.delete(id);draftEpoch++}
   }).catch(()=>{if(paired)toast('草稿暂未同步，已保留手机文字。')})
   return draftWrites
@@ -1252,7 +1299,7 @@ function textChanged(){
   if(!id)return
   drafts.set(id,v)
   if(!syncOn(id))return
-  dirty.add(id);clearTimeout(draftTimer)
+  dirty.add(id);cacheDrafts();clearTimeout(draftTimer)
   if(!composing)draftTimer=setTimeout(()=>{draftTimer=null;saveDraft(id,v)},300)
 }
 composer.addEventListener('compositionstart',()=>{composing=true;clearTimeout(draftTimer)})
@@ -1275,7 +1322,7 @@ $('keepLocal').onclick=()=>{
 }
 $('useRemote').onclick=()=>{
   const draft=conflicts.get(current);dirty.delete(current);conflicts.delete(current);versions.delete(current)
-  syncView({id:current,draft});drawTools(snapshot);updateInput()
+  syncView({id:current,draft});cacheDrafts();drawTools(snapshot);updateInput()
 }
 
 function updateInput(){
@@ -1353,7 +1400,21 @@ const choiceDrafts=new Map()
 function choiceDraft(t){
   const key=t.id+':'+t.choice.key
   if(!choiceDrafts.has(key)){
-    choiceDrafts.set(key,{page:0,values:t.choice.questions.map(()=>({index:null,text:''})),fold:false})
+    const g=t.choice
+    // Answering one item on desktop changes the group key. Match surviving
+    // items by original turn, call and question including ordered options.
+    const scope=g.call&&g.turn?JSON.stringify([t.id,g.turn,g.call]):null
+    const ids=g.questions.map(q=>JSON.stringify([q.id,q.title,q.options,q.custom]))
+    let previous
+    if(scope)for(const [old,state] of choiceDrafts){
+      if(state.scope===scope){previous=state;choiceDrafts.delete(old)}
+    }
+    const values=ids.map(id=>{
+      const prior=previous?.values[previous.ids.indexOf(id)]
+      return prior?{...prior}:{index:null,text:''}
+    })
+    const page=previous?Math.max(0,ids.indexOf(previous.ids[previous.page])):0
+    choiceDrafts.set(key,{scope,ids,page,values,fold:previous?.fold||false})
     if(choiceDrafts.size>24)choiceDrafts.delete(choiceDrafts.keys().next().value)
   }
   return choiceDrafts.get(key)
@@ -1362,7 +1423,7 @@ function drawChoice(t){
   const card=$('choiceCard')
   let g=t.choice
   if(!g?.questions?.length){
-    if(card.dataset.thread===t.id)choiceDrafts.delete(card.dataset.token)
+    if(card.dataset.thread===t.id&&t.state!=='queued')choiceDrafts.delete(card.dataset.token)
     card.hidden=true;card.replaceChildren();card.dataset.stamp='';card.sync=null;card.setMode=null
     return
   }
@@ -1422,8 +1483,8 @@ function drawChoice(t){
   card.setMode=next=>{
     if(next.mode===g.mode&&next.canQueue===g.canQueue&&next.retryToken===g.retryToken&&send.textContent)return
     g=next
-    send.textContent=!last?'下一题':g.mode==='unconfirmed'?'待确认':g.retryToken?'重新提交':g.mode==='queue'?'排队发送':g.mode==='followup'?'发送到原对话':'提交回答'
-    note.textContent=g.mode==='unconfirmed'?'尚未收到回执，请核对电脑原问题':g.retryToken?'请先确认电脑还没收到回答':g.mode==='queue'?(g.canQueue?'电脑正占用对话，回答将排队':'暂时无法排队，请在电脑查看'):g.mode==='followup'?'本轮已结束，回答将继续原对话':''
+    send.textContent=!last?'下一题':g.mode==='unconfirmed'?'待确认':g.mode==='queue'?'排队发送':g.retryToken?'重新提交':g.mode==='followup'?'发送到原对话':'提交回答'
+    note.textContent=g.mode==='unconfirmed'?'尚未收到回执，请核对电脑原问题':g.queueMissing?'未找到排队回答，请先核对电脑':g.retryToken?'请先确认电脑还没收到回答':g.mode==='queue'?(g.canQueue?'电脑正占用对话，回答将排队':'暂时无法排队，请在电脑查看'):g.mode==='followup'?'本轮已结束，回答将继续原对话':''
     markChoice()
   }
   card.setMode(g)
@@ -1438,14 +1499,14 @@ function drawChoice(t){
     if(last&&modeAtPress&&modeAtPress!==g.mode){toast('提交方式已变化，请核对后再点一次。');return}
     if(send.disabled||state.sending||busy||!paired||current!==t.id||snapshot?.choice?.key!==g.key)return
     if(!last){state.page++;drawChoice(snapshot);return}
-    if(g.retryToken&&!confirm('已确认电脑上的原问题仍未回答？再次提交可能重复发送。'))return
+    if(g.retryToken&&!confirm(g.mode==='queue'?'确认电脑还没收到回答，再次排队发送？':'已确认电脑上的原问题仍未回答？再次提交可能重复发送。'))return
     const answers=state.values.map(v=>Number.isInteger(v.index)?{index:v.index}:{text:v.text.trim()})
     const session=ws
     state.sending=true;busy=true;updateInput();note.textContent='正在提交…'
     try{
       const result=await ask({op:'answer',id:t.id,key:g.key,mode:g.mode,queue:g.mode==='queue',retryToken:g.retryToken,answers})
       if(!result?.ok)throw Error('未确认提交，请刷新核对。')
-      choiceDrafts.delete(token)
+      if(!result.queued)choiceDrafts.delete(token)
       if(session===ws&&current===t.id&&snapshot?.choice?.key===g.key){
         renderChat({...snapshot,choice:null,draft:undefined,...(result.queued?{state:'queued',queuePreview:result.queuePreview||'已提交回答'}:{})})
         toast(result.queued?'回答已排队，等待电脑接收':'已提交回答')
@@ -2090,6 +2151,8 @@ async function remember(info){
   const b=bytes(info.issued)
   if(info.deviceId&&!validKey(info.discoveryKey))throw Error('设备地址无效')
   const box=info.deviceId?await aes(bytes(info.discoveryKey),['decrypt']):await boxKey(b)
+  draftGeneration++
+  try{sessionStorage.removeItem(draftStoreKey())}catch{}
   record={key:await aes(b,['encrypt','decrypt']),box,gist,until:info.until,latest:0,homeSlot,deviceId:info.deviceId||''}
   raw='';resetAddress()
   let saved=false
@@ -2195,6 +2258,7 @@ async function prepare(){
     }
     if(record){
       gist=record.gist;latest=record.latest||0;homeSlot=standalone||!!record.homeSlot
+      await restoreDrafts(record)
       lastURL=await restoreRelay(record)
       if(!noticeId&&homeSlot){
         const target=sessionStorageSafe('pc-open:'+pageURL)
@@ -2256,6 +2320,8 @@ $('pushToggle').onclick=async()=>{
 }
 
 function expired(){
+  draftGeneration++
+  try{sessionStorage.removeItem(draftStoreKey())}catch{}
   $('changeDevice').hidden=true
   resetAddress()
   route++;pendingRead='';stopOpening();busy=false;rowsData=[];delayedList=null;rowNodes.clear();$('find').value='';$('clearFind').hidden=true
