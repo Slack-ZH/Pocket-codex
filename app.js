@@ -709,7 +709,7 @@ original.onclick=()=>{
   openChat(target)
 }
 // All transfers and draft edits use the authenticated, encrypted request channel.
-const picks=new Map(),prefs=new Map(),versions=new Map(),dirty=new Set(),conflicts=new Map()
+const picks=new Map(),prefs=new Map(),versions=new Map(),draftBases=new Map(),dirty=new Set(),conflicts=new Map()
 let enabled=false,draftTimer,draftWrites=Promise.resolve(),downloadURL='',pushAvailable=false
 const syncOn=id=>enabled&&!!id
 let composing=false, draftPoll=false, draftEpoch=0
@@ -1188,18 +1188,29 @@ async function preview(file,id){
 }
 $('stopPC').onclick=()=>{if(snapshot?.sharedTurn&&confirm('确定停止电脑端正在执行的这轮任务？'))act('stopDesktop',{turn:snapshot.sharedTurn})}
 
+// Keep the last acknowledged text per chat, separately from unsaved phone edits.
+// A restored desktop process may assign a new revision to that same text.
+function rememberDraft(id,d){
+  versions.set(id,d.rev);draftBases.set(id,d.text)
+}
+function unchangedDraft(id,d){
+  return (draftBases.has(id)&&d.text===draftBases.get(id))||
+    (d.rev===0&&d.text===''&&!!versions.get(id))
+}
 function syncView(t){
   const id=t.id,d=t.draft
   if(!d||!syncOn(id)||id!==current||saving.has(id)||composing)return
   if(versions.get(id)===d.rev)return
-  // A fresh desktop process has no copy yet. Keep a nonempty phone draft.
-  if(!d.rev&&composer.value&&versions.get(id)){
-    versions.set(id,0);dirty.add(id);saveDraft(id,composer.value);return
+  if((dirty.has(id)||(!d.rev&&composer.value&&versions.get(id)))&&d.text!==composer.value){
+    if(unchangedDraft(id,d)){
+      conflicts.delete(id);$('conflict').hidden=true
+      rememberDraft(id,d);drafts.set(id,composer.value);saveDraft(id,composer.value)
+    }else{
+      conflicts.set(id,d);$('conflict').hidden=false
+    }
+    return
   }
-  if(dirty.has(id)&&d.text!==composer.value){
-    conflicts.set(id,d);$('conflict').hidden=false;return
-  }
-  conflicts.delete(id);dirty.delete(id);versions.set(id,d.rev)
+  conflicts.delete(id);dirty.delete(id);rememberDraft(id,d)
   if(composer.value!==d.text){composer.value=d.text;resize()}
   drafts.set(id,d.text)
 }
@@ -1211,12 +1222,20 @@ function saveDraft(id,value){
     if(drafts.get(id)!==value)return
     saving.add(id);draftEpoch++
     try{
-      const res=await ask({op:'draft',id,text:value,rev:versions.get(id)??0})
-      if(!syncOn(id))return
+      const session=ws
+      let res=await ask({op:'draft',id,text:value,rev:versions.get(id)??0})
+      if(!syncOn(id)||session!==ws)return
+      if(res.conflict&&res.text!==value&&unchangedDraft(id,res)){
+        // Only retry a draft, once, against the exact revision just observed.
+        rememberDraft(id,res)
+        if(drafts.get(id)!==value||!dirty.has(id)||conflicts.has(id))return
+        res=await ask({op:'draft',id,text:value,rev:res.rev})
+        if(!syncOn(id)||session!==ws)return
+      }
       if(res.conflict&&res.text!==value){
         conflicts.set(id,res);if(current===id)$('conflict').hidden=false;return
       }
-      versions.set(id,res.rev)
+      rememberDraft(id,res)
       if(drafts.get(id)===value)dirty.delete(id)
     }finally{saving.delete(id);draftEpoch++}
   }).catch(()=>{if(paired)toast('草稿暂未同步，已保留手机文字。')})
@@ -1252,7 +1271,7 @@ async function checkDraft(){
 }
 setInterval(checkDraft,1100)
 $('keepLocal').onclick=()=>{
-  versions.set(current,conflicts.get(current).rev);conflicts.delete(current);drawTools(snapshot);saveDraft(current,$('input').value)
+  rememberDraft(current,conflicts.get(current));conflicts.delete(current);drawTools(snapshot);saveDraft(current,$('input').value)
 }
 $('useRemote').onclick=()=>{
   const draft=conflicts.get(current);dirty.delete(current);conflicts.delete(current);versions.delete(current)
@@ -1340,15 +1359,18 @@ function choiceDraft(t){
   return choiceDrafts.get(key)
 }
 function drawChoice(t){
-  const card=$('choiceCard'),g=t.choice
+  const card=$('choiceCard')
+  let g=t.choice
   if(!g?.questions?.length){
     if(card.dataset.thread===t.id)choiceDrafts.delete(card.dataset.token)
-    card.hidden=true;card.replaceChildren();card.dataset.stamp='';card.sync=null
+    card.hidden=true;card.replaceChildren();card.dataset.stamp='';card.sync=null;card.setMode=null
     return
   }
   const state=choiceDraft(t),token=t.id+':'+g.key
-  const stamp=JSON.stringify([token,g.mode,state.page,!!g.canQueue,state.fold])
-  if(card.dataset.stamp===stamp)return
+  // A routing change must not replace a focused textarea or interrupt composition.
+  const stamp=JSON.stringify([token,state.page,state.fold])
+  if(card.dataset.stamp===stamp){card.setMode?.(g);return}
+  card.sync=null;card.setMode=null
   card.dataset.stamp=stamp;card.dataset.token=token;card.dataset.thread=t.id
   card.replaceChildren();card.hidden=false
   if(!state.fold)$('bottom').scrollTop=0
@@ -1366,13 +1388,13 @@ function drawChoice(t){
   options.setAttribute('role','group');options.setAttribute('aria-labelledby',question.id)
   area.append(options)
   const controls=el('div','choiceActions','')
-  const send=el('button','choiceSend solid',!last?'下一题':g.mode==='queue'?'排队发送':g.mode==='followup'?'发送到原对话':'提交回答')
+  const send=el('button','choiceSend solid','')
   send.type='button'
   let field
   function markChoice(){
     Array.from(options.children).forEach((b,i)=>b.setAttribute('aria-pressed',String(value.index===i)))
     send.disabled=busy||!paired||state.sending||(!Number.isInteger(value.index)&&!value.text.trim())||
-      (last&&g.mode==='queue'&&!g.canQueue)
+      (last&&(g.mode==='unconfirmed'||(g.mode==='queue'&&!g.canQueue)))
   }
   for(const [i,opt] of q.options.entries()){
     const btn=el('button','choiceOption','');btn.type='button'
@@ -1388,7 +1410,7 @@ function drawChoice(t){
     field.placeholder=q.options.length?'或输入其他回答':'输入你的回答'
     field.setAttribute('aria-label',field.placeholder);field.value=value.text
     field.addEventListener('focus',settleComposer);field.addEventListener('blur',settleComposer)
-    field.onfocus=field.oninput=()=>{value.index=null;value.text=field.value;markChoice()}
+    field.oninput=()=>{value.text=field.value;if(value.text.trim())value.index=null;markChoice()}
     area.append(field)
   }
   if(n){
@@ -1396,17 +1418,32 @@ function drawChoice(t){
     prev.onclick=()=>{state.page--;drawChoice(snapshot)}
     controls.append(prev)
   }
-  const note=el('small','choiceNote',g.mode==='queue'?(g.canQueue?'电脑正占用对话，回答将排队':'暂时无法排队，请在电脑查看'):g.mode==='followup'?'本轮已结束，回答将继续原对话':'')
+  const note=el('small','choiceNote','')
+  card.setMode=next=>{
+    if(next.mode===g.mode&&next.canQueue===g.canQueue&&next.retryToken===g.retryToken&&send.textContent)return
+    g=next
+    send.textContent=!last?'下一题':g.mode==='unconfirmed'?'待确认':g.retryToken?'重新提交':g.mode==='queue'?'排队发送':g.mode==='followup'?'发送到原对话':'提交回答'
+    note.textContent=g.mode==='unconfirmed'?'尚未收到回执，请核对电脑原问题':g.retryToken?'请先确认电脑还没收到回答':g.mode==='queue'?(g.canQueue?'电脑正占用对话，回答将排队':'暂时无法排队，请在电脑查看'):g.mode==='followup'?'本轮已结束，回答将继续原对话':''
+    markChoice()
+  }
+  card.setMode(g)
   note.setAttribute('role','status')
   controls.append(note,send);card.append(area,controls)
+  let pressedMode
+  send.onpointerdown=()=>{pressedMode=g.mode}
+  send.onpointercancel=()=>{pressedMode=undefined}
   send.onclick=async()=>{
+    const modeAtPress=pressedMode
+    pressedMode=undefined
+    if(last&&modeAtPress&&modeAtPress!==g.mode){toast('提交方式已变化，请核对后再点一次。');return}
     if(send.disabled||state.sending||busy||!paired||current!==t.id||snapshot?.choice?.key!==g.key)return
     if(!last){state.page++;drawChoice(snapshot);return}
+    if(g.retryToken&&!confirm('已确认电脑上的原问题仍未回答？再次提交可能重复发送。'))return
     const answers=state.values.map(v=>Number.isInteger(v.index)?{index:v.index}:{text:v.text.trim()})
     const session=ws
     state.sending=true;busy=true;updateInput();note.textContent='正在提交…'
     try{
-      const result=await ask({op:'answer',id:t.id,key:g.key,mode:g.mode,queue:g.mode==='queue',answers})
+      const result=await ask({op:'answer',id:t.id,key:g.key,mode:g.mode,queue:g.mode==='queue',retryToken:g.retryToken,answers})
       if(!result?.ok)throw Error('未确认提交，请刷新核对。')
       choiceDrafts.delete(token)
       if(session===ws&&current===t.id&&snapshot?.choice?.key===g.key){
@@ -1580,7 +1617,7 @@ async function openChat(id){
     composer.value=drafts.get(current)||'';resize();renderChat(t,true)
     if(fromList){enter(messages,0,5,145);edgeTip()}
     if(syncOn(current)&&!t.draft?.rev&&!conflicts.has(current)){
-      versions.set(current,0);drafts.set(current,composer.value);saveDraft(current,composer.value)
+      rememberDraft(current,{rev:0,text:''});drafts.set(current,composer.value);saveDraft(current,composer.value)
     }
   }catch(e){
     if(turn!==route)return
@@ -1619,7 +1656,7 @@ async function act(op,extra={}){
     const result=await ask({op,id,...extra})
     if(op==='send'){
       picks.delete(id);drawFiles()
-      if(result.draft&&!result.draft.conflict)versions.set(id,result.draft.rev)
+      if(result.draft&&!result.draft.conflict)rememberDraft(id,result.draft)
       draftEpoch++;if(!result.queued)atBottom=true
     }
     if(op==='send'&&$('input').value.trim()===extra.text){$('input').value='';drafts.delete(id);resize()}
@@ -2226,7 +2263,7 @@ function expired(){
   noticeId='';seenReplies.clear();listEstablished=false;try{localStorage.removeItem(receiptKey)}catch{}
   try{sessionStorage.removeItem('pc-open:'+pageURL)}catch{}
   shownReceipt=lastReplyKey='';phonePush={registered:false,worker:false}
-  userClosed=true;paired=false;raw='';record=null;current='';snapshot=null;drafts.clear();picks.clear();prefs.clear();dirty.clear();conflicts.clear();versions.clear();clearTimeout(draftTimer);$('sheet').close();$('attachments').replaceChildren()
+  userClosed=true;paired=false;raw='';record=null;current='';snapshot=null;drafts.clear();picks.clear();prefs.clear();dirty.clear();conflicts.clear();versions.clear();draftBases.clear();clearTimeout(draftTimer);$('sheet').close();$('attachments').replaceChildren()
   $('entries').replaceChildren();$('activity').hidden=$('pendingBar').hidden=true;$('pendingText').textContent='';$('list').replaceChildren();$('input').value=''
   choiceDrafts.clear();drawChoice({})
   $('permission').querySelector('pre').textContent=''
