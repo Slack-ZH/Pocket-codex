@@ -167,7 +167,7 @@ $('drawerGuide').onclick=()=>{
   body.append(list)
 }
 $('drawerReload').onclick=()=>{closeDrawer();setTimeout(()=>location.reload(),230)}
-$('drawerAbout').onclick=()=>{const body=sheet('关于 Pocket Codex');body.append(el('p','modelNote','网页版 77'),el('p','modelNote','用于查看 Codex 对话、发送消息、接收任务状态和通知。'))}
+$('drawerAbout').onclick=()=>{const body=sheet('关于 Pocket Codex');body.append(el('p','modelNote','网页版 78'),el('p','modelNote','用于查看 Codex 对话、发送消息、接收任务状态和通知。'))}
 function setPalette(choice){
   savedPalette=choice
   const name=paintPalette(choice)
@@ -478,28 +478,37 @@ function installHomeDock(){
   const header=shell.querySelector('header'),dock=$('homeDock'),find=$('find'),open=$('openFind')
   const clear=$('clearFind'),searchBox=$('searchBox')
   let compact=false,editing=false,returnTop=null,blurTimer
-  let passing=new Map()
+  let passing=new Map(),nearby
   const motion=createDockMotion(header,dock,revealTitles)
-  // The actual text stays in its row. Only measure the few rows crossing the controls.
-  function revealTitles(amount){
+  // Cache only the rows that can cross the gap during a 44px lift. A scroll,
+  // resize or list refresh invalidates the measurements, a spring tick does not.
+  function measureTitles(previousLift){
+    const rows=list.children,found=[]
+    const origin=list.getBoundingClientRect().top-home.getBoundingClientRect().top+previousLift
+    let lo=0,hi=rows.length
+    while(lo<hi){
+      const mid=(lo+hi)>>1,row=rows[mid]
+      if(origin+row.offsetTop+row.offsetHeight<0)lo=mid+1
+      else hi=mid
+    }
+    for(let i=lo;i<rows.length;i++){
+      const row=rows[i],y=origin+row.offsetTop+row.offsetHeight/2
+      if(y>=79+44)break
+      const label=row.querySelector('.groupName,.threadName')
+      if(label)found.push({label,y,dx:Math.max(0,dockClearance-label.offsetLeft),
+        width:Math.max(0,row.clientWidth-2*dockClearance)})
+    }
+    return found
+  }
+  function revealTitles(amount,offset,previousLift){
+    if(!amount&&!passing.size)return
     const next=new Map()
-    if(amount&&list.children.length){
-      const rows=list.children,origin=list.getBoundingClientRect().top-home.getBoundingClientRect().top
-      let lo=0,hi=rows.length
-      while(lo<hi){
-        const mid=(lo+hi)>>1,row=rows[mid]
-        if(origin+row.offsetTop+row.offsetHeight<0)lo=mid+1
-        else hi=mid
-      }
-      for(let i=lo;i<rows.length;i++){
-        const row=rows[i],y=origin+row.offsetTop+row.offsetHeight/2
-        if(y>=79)break
-        const label=row.querySelector('.groupName,.threadName')
-        if(!label)continue
-        const weight=amount*Math.min(1,(79-y)/37)
-        const dx=Math.max(0,dockClearance-label.offsetLeft)
-        const width=row.clientWidth-label.offsetLeft-(2*dockClearance-label.offsetLeft)*weight
-        next.set(label,[dx*weight,Math.max(0,width)])
+    if(amount){
+      nearby??=measureTitles(previousLift)
+      for(const {label,y,dx,width} of nearby){
+        if(y-offset>=79)break
+        const weight=amount*Math.min(1,(79-y+offset)/37)
+        next.set(label,[dx*weight,width])
       }
     }
     for(const label of passing.keys())if(!next.has(label)){
@@ -513,16 +522,20 @@ function installHomeDock(){
     passing=next
   }
   function sync(immediate=false){
+    nearby=null
     const glass=uiStyle==='glass',top=home.scrollTop
     if(!glass){returnTop=null;editing=false}
     compact=glass&&(returnTop!==null||top>=dockThreshold||compact&&top>dockRelease)
     const searching=compact&&(editing||!!find.value||document.activeElement===find)
     home.classList.toggle('searching',searching)
     home.classList.toggle('filtered',returnTop!==null)
-    open.hidden=!compact||searching
-    find.inert=!open.hidden
-    clear.hidden=!searching&&!find.value
-    clear.setAttribute('aria-label',searching?'关闭搜索':'清空搜索')
+    const hideOpen=!compact||searching,hideClear=!searching&&!find.value
+    if(open.hidden!==hideOpen)open.hidden=hideOpen
+    const blockInput=compact&&!searching
+    if(find.inert!==blockInput)find.inert=blockInput
+    if(clear.hidden!==hideClear)clear.hidden=hideClear
+    const label=searching?'关闭搜索':'清空搜索'
+    if(clear.getAttribute('aria-label')!==label)clear.setAttribute('aria-label',label)
     motion.update(compact,searching||document.activeElement===find,top,immediate||!glass)
   }
   function filter(){
@@ -571,8 +584,9 @@ function installHomeDock(){
   })
   clear.onmousedown=e=>e.preventDefault()
   clear.onclick=()=>closeSearch()
-  // The animated bottom padding changes the content box on every frame.
-  const resize=()=>{if(!home.hidden)sync(true)}
+  // Browser chrome and the keyboard resize the viewport while a spring is running.
+  // Recompute the geometry, but keep the spring's position and velocity.
+  const resize=()=>{if(!home.hidden)sync()}
   if(window.ResizeObserver)new ResizeObserver(resize).observe(home,{box:'border-box'})
   else window.addEventListener('resize',resize)
   home.addEventListener('scroll',()=>{if(!home.hidden)sync()},{passive:true})
@@ -580,17 +594,35 @@ function installHomeDock(){
 }
 // All controls work synchronously. Loading the local optics engine only adds motion and rim highlights.
 function createDockMotion(header,dock,revealTitles){
+  const flowLayer=$('homeFlow'),wash=$('homeWash'),shield=$('homeShield')
+  const search=$('searchBox'),add=$('new'),find=$('find')
+  const word=add.querySelector('span'),plusIcon=add.querySelector('svg')
+  const searchLens=search.querySelector('.homeLens'),addLens=add.querySelector('.homeLens')
   const clamp=x=>Math.max(0,Math.min(1,x))
   const mix=(a,b,t)=>a+(b-a)*t
   const ramp=(a,b,x)=>{const t=clamp((x-a)/(b-a));return t*t*(3-2*t)}
   const px=n=>n.toFixed(2)+'px'
-  let fold=0,spread=0,rise=0,frame=0,glide,widen,follow
-  let width=0,lastDraw='',motionInitStarted=false
+  let fold=0,spread=0,rise=0,frame=0,glide,widen,follow,updating=false
+  let width=0,lastDraw='',motionInitStarted=false,previousLift=0
+  // The controls keep their native hit areas. During the morph, scale a stable box
+  // and undo that scale on the glyphs. A single extra pixel on the expanded box
+  // keeps the scaled surface ready before the first swipe, with the same visible size.
+  function shape(node,y,w,full){
+    const base=w===44?44:full+1,scale=w/base
+    node.style.setProperty('--base',px(base))
+    node.style.setProperty('--stretch',base/w)
+    node.style.setProperty('--pose','translate3d(0,'+px(y)+',0) scaleX('+scale+')')
+  }
   function draw(){
     frame=0
     if(!width||home.hidden)return
-    const f=clamp(fold),e=clamp(spread),key=[width,f,e,rise].join('/')
+    // Stop publishing subpixel changes once all visible edges have settled.
+    const f=fold>.995?1:clamp(fold),e=clamp(spread),filtered=home.classList.contains('filtered')
+    const key=[width,f,e,rise,filtered].join('/')
     const lift=ramp(.2,1,f),flow=ramp(.47,.84,f)*(1-ramp(.02,.56,e))
+    const offset=filtered?0:44*lift
+    // Read row geometry before changing styles, including when only the list scrolled.
+    revealTitles(flow,offset,previousLift)
     if(key!==lastDraw){
       lastDraw=key
       const plus=ramp(0,.63,f),plusWidth=mix(102,44,plus)
@@ -600,25 +632,38 @@ function createDockMotion(header,dock,revealTitles){
       const opened=width-(plusWidth+9)*ramp(.01,.21,f)
       const searchWidth=mix(closed,opened,e)
       const intro=1-ramp(0,.29,f)
-      const set=(name,value)=>dock.style.setProperty('--'+name,value)
       header.style.setProperty('--rise',px(rise))
       header.style.setProperty('--intro',intro)
       header.classList.toggle('folded',intro===0)
       home.classList.toggle('folded',f>.001)
-      home.style.setProperty('--lift',px(44*lift))
-      set('intro',intro);set('rise',px(rise))
-      set('add-y',px(addY));set('add-width',px(plusWidth))
-      set('plus-x',px(5*(1-plus)));set('plus-scale',1+plus/7)
-      set('word',1-ramp(.01,.212,f))
-      set('search-y',px(searchY));set('search-width',px(searchWidth))
-      set('input-alpha',1-ramp(.02,.3,f)*(1-ramp(.32,.87,e)))
-      set('search-lens',.05+.77*ramp(.72,.995,f)*(1-e));set('plus-lens',.05+.82*ramp(.54,.85,f))
-      set('glint',(24+26*Math.sin(f*Math.PI)+6*f).toFixed(1)+'%')
-      set('guard',px(searchY+44))
+      dock.classList.toggle('morphing',f>.001&&f<.995||e>.001&&e<.995)
+      if(previousLift!==offset){
+        flowLayer.style.transform='translate3d(0,'+px(-offset)+',0)'
+        dock.style.transform=wash.style.transform='translate3d(0,'+px(offset)+',0)'
+        previousLift=offset
+      }
+      dock.style.setProperty('--intro',intro);dock.style.setProperty('--rise',px(rise))
+      shape(add,addY,plusWidth,102)
+      shape(search,searchY,searchWidth,f===1&&e===1?opened:width)
+      plusIcon.style.setProperty('--plus-x',px(5*(1-plus)-22*plus/7))
+      plusIcon.style.setProperty('--plus-scale',1+plus/7)
+      word.style.setProperty('--word',1-ramp(.01,.212,f))
+      find.style.setProperty('--input-alpha',1-ramp(.02,.3,f)*(1-ramp(.32,.87,e)))
+      searchLens.style.opacity=.05+.77*ramp(.72,.995,f)*(1-e)
+      addLens.style.opacity=.05+.82*ramp(.54,.85,f)
+      const glint=Math.round(24+26*Math.sin(f*Math.PI)+6*f)+'%'
+      search.style.setProperty('--glint',glint);add.style.setProperty('--glint',glint)
+      shield.style.setProperty('--guard-scale',(searchY+44)/52)
     }
-    revealTitles(flow)
   }
-  function queue(){if(!frame)frame=requestAnimationFrame(draw)}
+  function queue(){
+    if(updating||frame)return
+    // createSpring already runs on the display clock. Paint a single spring in
+    // that callback, batching only simultaneous scroll, focus and fold changes.
+    const moving=Number(glide.value!==glide.target)+Number(widen.value!==widen.target)+Number(follow.value!==follow.target)
+    if(moving<=1)draw()
+    else frame=requestAnimationFrame(draw)
+  }
   async function enableMotion(){
     motionInitStarted=true
     try{
@@ -643,9 +688,11 @@ function createDockMotion(header,dock,revealTitles){
     const target=Math.max(0,Math.min(dockThreshold,top))
     if(!glide){fold=+compact;spread=+editing;rise=target}
     else{
+      updating=true
       if(immediate||glide.target!==+compact)glide.set(+compact,{immediate})
       if(immediate||widen.target!==+editing)widen.set(+editing,{immediate})
       if(immediate||follow.target!==target)follow.set(target,{immediate:immediate||Math.abs(target-rise)<=32})
+      updating=false
     }
     if(frame)cancelAnimationFrame(frame)
     draw()
