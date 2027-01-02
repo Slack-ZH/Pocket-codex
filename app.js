@@ -29,12 +29,14 @@ function openDrawer(){
   $('sideDrawer').classList.add('open');$('drawerScrim').classList.add('open')
   $('sideDrawer').setAttribute('aria-hidden','false');$('home').inert=true
   syncDrawer()
+  if($('brand').matches(':focus-visible'))$('sideDrawer').focus({preventScroll:true})
 }
 function closeDrawer(){
   if(!drawerOpen&&$('sideDrawer').hidden)return
   $('brand').setAttribute('aria-expanded','false')
   clearTimeout(drawerTimer);drawerOpen=false;$('sideDrawer').classList.remove('open');$('drawerScrim').classList.remove('open')
   $('sideDrawer').classList.add('closing');$('drawerScrim').classList.add('closing')
+  if($('sideDrawer').contains(document.activeElement))$('brand').focus({preventScroll:true})
   $('sideDrawer').setAttribute('aria-hidden','true');$('home').inert=false
   drawerTimer=setTimeout(()=>{if(!drawerOpen){$('sideDrawer').hidden=true;$('drawerScrim').hidden=true;$('sideDrawer').classList.remove('closing');$('drawerScrim').classList.remove('closing')}},230)
 }
@@ -164,7 +166,7 @@ async function openDevices(){
 $('drawerDiagnostics').onclick=openDrawerDiagnostics
 $('drawerGuide').onclick=()=>{
   const body=sheet('使用说明'),list=el('div','drawerDiagnostics','')
-  for(const [label,value] of [['刷新对话','在列表顶部下拉，看到「松开刷新」后松手'],['打开侧边栏','在对话列表页面向右滑动'],['收起侧边栏','向左滑动，或点外面的遮罩'],['对话操作','长按对话可置顶、归档、删除等'],['任务通知','先添加到主屏幕，再开启任务通知']]){const row=el('div','drawerDiagnosticRow','');row.append(el('span','',label),el('b','',value));list.append(row)}
+  for(const [label,value] of [['刷新对话','在列表顶部下拉，看到「松开刷新」后松手'],['打开侧边栏','点左上角的三横线或标题，也可以右滑'],['收起侧边栏','向左滑动，或点外面的遮罩'],['对话操作','长按对话可置顶、归档、删除等'],['任务通知','先添加到主屏幕，再开启任务通知']]){const row=el('div','drawerDiagnosticRow','');row.append(el('span','',label),el('b','',value));list.append(row)}
   body.append(list)
 }
 $('drawerReload').onclick=()=>{closeDrawer();setTimeout(()=>location.reload(),230)}
@@ -252,6 +254,8 @@ function show(name,fromSwipe=false){
   $('shell').dataset.view=name
   $('brand').hidden=name==='chat'
   $('brand').disabled=name!=='home'
+  $('brand').setAttribute('aria-label',name==='home'?'Pocket Codex，打开侧边栏':'Pocket Codex')
+  $('brand').title=name==='home'?'打开侧边栏':''
   $('back').hidden=$('title').hidden=name!=='chat'
   expandTools(false)
   if(name==='chat'){

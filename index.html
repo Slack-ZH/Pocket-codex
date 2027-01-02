@@ -6,20 +6,23 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-visual">
 <meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="color-scheme" content="light dark"><meta name="theme-color" content="#ffffff"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<script src="palette.js?v=82"></script>
+<script src="palette.js?v=83"></script>
 <meta name="referrer" content="no-referrer"><title>Pocket Codex</title>
-<link rel="manifest" href="./manifest.webmanifest?v=82"><link rel="icon" href="data:,"><link rel="stylesheet" href="style.css?v=82"><script defer src="app.js?v=82"></script>
+<link rel="manifest" href="./manifest.webmanifest?v=83"><link rel="icon" href="data:,"><link rel="stylesheet" href="style.css?v=83"><script defer src="app.js?v=83"></script>
 </head>
 <body>
 <main id="shell" data-view="gate">
 <header>
 <button id="back" aria-label="返回对话列表" hidden><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
-<button type="button" class="brand" id="brand" aria-label="打开侧边栏" aria-controls="sideDrawer" aria-expanded="false"><svg viewBox="0 0 36 36"><rect width="36" height="36" rx="11" fill="currentColor" stroke="none"/><path d="M9 12l6 6-6 6M19 24h8" stroke="white" stroke-width="2.4"/><circle cx="26" cy="11" r="2" fill="#b8dcff" stroke="none"/></svg><b>Pocket Codex</b></button>
+<button type="button" class="brand" id="brand" aria-label="Pocket Codex" aria-controls="sideDrawer" aria-expanded="false" disabled>
+<svg class="brandLogo" aria-hidden="true" viewBox="0 0 36 36"><rect width="36" height="36" rx="11" fill="currentColor" stroke="none"/><path d="M9 12l6 6-6 6M19 24h8" stroke="white" stroke-width="2.4"/><circle cx="26" cy="11" r="2" fill="#b8dcff" stroke="none"/></svg>
+<svg class="menuIcon" aria-hidden="true" viewBox="0 0 38 38"><path d="M11 13h16M11 19h16M11 25h16"/></svg>
+<b>Pocket Codex</b></button>
 <div id="title" hidden><b></b><small></small></div>
 <span id="status"><i></i><span>准备中</span></span>
 </header>
 <div id="drawerScrim" hidden></div>
-<aside id="sideDrawer" aria-label="Pocket Codex 设置" aria-hidden="true" hidden>
+<aside id="sideDrawer" tabindex="-1" aria-label="Pocket Codex 设置" aria-hidden="true" hidden>
 <div class="drawerTop"><div><small>Pocket Codex</small><h2>设置</h2></div></div>
 <div class="drawerConnection"><i id="drawerDot"></i><div><b id="drawerStatus">准备中</b><small id="drawerSyncText">等待连接电脑</small></div><button type="button" id="drawerReconnect">重新连接</button></div>
 <div class="drawerGroup"><p>对话</p>
@@ -36,7 +39,7 @@
 <div class="drawerGroup"><p>帮助</p>
 <button type="button" id="drawerGuide"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.6 2.6 0 1 1 4.2 2c-1.2.9-1.7 1.2-1.7 2.5M12 17h.01"/></svg><span>使用说明</span><small>手势与通知</small></button>
 <button type="button" id="drawerReload"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0 1 4M20 5v6h-6"/></svg><span>重新加载页面</span></button>
-<button type="button" id="drawerAbout"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM8 9h8M8 13h5M8 17h3"/></svg><span>关于 Pocket Codex</span><small>网页 82</small></button>
+<button type="button" id="drawerAbout"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM8 9h8M8 13h5M8 17h3"/></svg><span>关于 Pocket Codex</span><small>网页 83</small></button>
 </div>
 <div class="drawerFoot"><b>Pocket Codex</b><small>手机端设置只影响当前设备</small></div>
 </aside>
