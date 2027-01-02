@@ -21,6 +21,7 @@ function syncDrawer(){
 }
 function openDrawer(){
   if(activeView!=='home')return
+  cancelHomePull()
   clearTimeout(drawerTimer);drawerOpen=true
   $('brand').setAttribute('aria-expanded','true')
   $('sideDrawer').hidden=false;$('drawerScrim').hidden=false
@@ -163,11 +164,11 @@ async function openDevices(){
 $('drawerDiagnostics').onclick=openDrawerDiagnostics
 $('drawerGuide').onclick=()=>{
   const body=sheet('使用说明'),list=el('div','drawerDiagnostics','')
-  for(const [label,value] of [['打开侧边栏','在对话列表页面向右滑动'],['收起侧边栏','向左滑动，或点外面的遮罩'],['对话操作','长按对话可置顶、归档、删除等'],['任务通知','先添加到主屏幕，再开启任务通知']]){const row=el('div','drawerDiagnosticRow','');row.append(el('span','',label),el('b','',value));list.append(row)}
+  for(const [label,value] of [['刷新对话','在列表顶部下拉，看到「松开刷新」后松手'],['打开侧边栏','在对话列表页面向右滑动'],['收起侧边栏','向左滑动，或点外面的遮罩'],['对话操作','长按对话可置顶、归档、删除等'],['任务通知','先添加到主屏幕，再开启任务通知']]){const row=el('div','drawerDiagnosticRow','');row.append(el('span','',label),el('b','',value));list.append(row)}
   body.append(list)
 }
 $('drawerReload').onclick=()=>{closeDrawer();setTimeout(()=>location.reload(),230)}
-$('drawerAbout').onclick=()=>{const body=sheet('关于 Pocket Codex');body.append(el('p','modelNote','网页版 79'),el('p','modelNote','用于查看 Codex 对话、发送消息、接收任务状态和通知。'))}
+$('drawerAbout').onclick=()=>{const body=sheet('关于 Pocket Codex');body.append(el('p','modelNote',$('drawerAbout').querySelector('small').textContent.replace('网页 ','网页版 ')),el('p','modelNote','用于查看 Codex 对话、发送消息、接收任务状态和通知。'))}
 function setPalette(choice){
   savedPalette=choice
   const name=paintPalette(choice)
@@ -177,6 +178,7 @@ function setPalette(choice){
 setPalette(savedPalette)
 // This preference affects presentation only. Keep the previous color choice and pairing.
 function applyUIStyle(mode){
+  cancelHomePull()
   uiStyle=mode==='classic'?'classic':'glass'
   setPalette(savedPalette)
   homeDock.sync(true)
@@ -235,6 +237,7 @@ function enter(node,dx=0,dy=0,ms=218){
 }
 function show(name,fromSwipe=false){
   const prev=activeView
+  if(prev==='home'&&name!=='home')cancelHomePull()
   if(name!=='home'&&drawerOpen)closeDrawer()
   if(name!=='chat'){
     stopThinkingClock()
@@ -480,11 +483,11 @@ function installHomeDock(){
   let compact=false,editing=false,returnTop=null,blurTimer
   let passing=new Map(),nearby
   const motion=createDockMotion(header,dock,revealTitles)
-  // Cache only the rows that can cross the gap during a 44px lift. A scroll,
+  // Cache only the rows that can cross the gap between the controls. A scroll,
   // resize or list refresh invalidates the measurements, a spring tick does not.
-  function measureTitles(previousLift){
+  function measureTitles(){
     const rows=list.children,found=[]
-    const origin=list.getBoundingClientRect().top-home.getBoundingClientRect().top+previousLift
+    const origin=list.getBoundingClientRect().top-home.getBoundingClientRect().top
     let lo=0,hi=rows.length
     while(lo<hi){
       const mid=(lo+hi)>>1,row=rows[mid]
@@ -493,31 +496,33 @@ function installHomeDock(){
     }
     for(let i=lo;i<rows.length;i++){
       const row=rows[i],y=origin+row.offsetTop+row.offsetHeight/2
-      if(y>=79+44)break
+      if(y>=79)break
       const label=row.querySelector('.groupName,.threadName')
       if(label)found.push({label,y,dx:Math.max(0,dockClearance-label.offsetLeft),
         width:Math.max(0,row.clientWidth-2*dockClearance)})
     }
     return found
   }
-  function revealTitles(amount,offset,previousLift){
+  function revealTitles(amount){
     if(!amount&&!passing.size)return
     const next=new Map()
     if(amount){
-      nearby??=measureTitles(previousLift)
+      nearby??=measureTitles()
       for(const {label,y,dx,width} of nearby){
-        if(y-offset>=79)break
-        const weight=amount*Math.min(1,(79-y+offset)/37)
-        next.set(label,[dx*weight,width])
+        const weight=amount*Math.min(1,(79-y)/37)
+        next.set(label,[dx*weight,width,weight])
       }
     }
     for(const label of passing.keys())if(!next.has(label)){
-      label.style.translate='';label.style.maxWidth=''
+      label.style.translate='';label.style.maxWidth='';label.style.opacity=''
+      label.parentElement?.style.removeProperty('--row-icons')
     }
-    for(const [label,[dx,width]] of next){
-      if(passing.get(label)?.[1]===width&&passing.get(label)[0]===dx)continue
+    for(const [label,[dx,width,weight]] of next){
+      if(passing.get(label)?.[1]===width&&passing.get(label)[0]===dx&&passing.get(label)[2]===weight)continue
       label.style.translate=dx+'px'
       label.style.maxWidth=width+'px'
+      label.style.opacity=1-.33*weight
+      label.parentElement.style.setProperty('--row-icons',Math.max(0,1-1.7*weight))
     }
     passing=next
   }
@@ -594,7 +599,7 @@ function installHomeDock(){
 }
 // All controls work synchronously. Loading the local optics engine only adds motion and rim highlights.
 function createDockMotion(header,dock,revealTitles){
-  const flowLayer=$('homeFlow'),wash=$('homeWash'),shield=$('homeShield')
+  const shield=$('homeShield')
   const search=$('searchBox'),add=$('new'),find=$('find')
   const word=add.querySelector('span'),plusIcon=add.querySelector('svg')
   const searchLens=search.querySelector('.homeLens'),addLens=add.querySelector('.homeLens')
@@ -603,7 +608,7 @@ function createDockMotion(header,dock,revealTitles){
   const ramp=(a,b,x)=>{const t=clamp((x-a)/(b-a));return t*t*(3-2*t)}
   const px=n=>n.toFixed(2)+'px'
   let fold=0,spread=0,rise=0,frame=0,glide,widen,follow,updating=false
-  let width=0,lastDraw='',motionInitStarted=false,previousLift=0
+  let width=0,lastDraw='',motionInitStarted=false
   // The controls keep their native hit areas. During the morph, scale a stable box
   // and undo that scale on the glyphs. A single extra pixel on the expanded box
   // keeps the scaled surface ready before the first swipe, with the same visible size.
@@ -617,34 +622,28 @@ function createDockMotion(header,dock,revealTitles){
     frame=0
     if(!width||home.hidden)return
     // Stop publishing subpixel changes once all visible edges have settled.
-    const f=fold>.995?1:clamp(fold),e=clamp(spread),filtered=home.classList.contains('filtered')
-    const key=[width,f,e,rise,filtered].join('/')
+    const f=fold>.995?1:clamp(fold),e=clamp(spread)
+    const key=[width,f,e,rise].join('/')
     const lift=ramp(.2,1,f),flow=ramp(.47,.84,f)*(1-ramp(.02,.56,e))
-    const offset=filtered?0:44*lift
     // Read row geometry before changing styles, including when only the list scrolled.
-    revealTitles(flow,offset,previousLift)
+    revealTitles(flow)
     if(key!==lastDraw){
       lastDraw=key
       const plus=ramp(0,.63,f),plusWidth=mix(102,44,plus)
-      const addY=mix(Math.max(8,63-rise),8,ramp(.09,1,f))
-      const searchY=mix(120-rise,8,lift)
-      const closed=mix(44,width,Math.pow(1-f,1.6))
-      const opened=width-(plusWidth+9)*ramp(.01,.21,f)
+      // Both capsules follow one baseline. Reserve the live width of the
+      // right action, even when search opens halfway through a spring.
+      const rowY=mix(Math.max(8,63-rise),8,lift)
+      const resting=Math.max(44,width-102-12),opened=Math.max(44,width-plusWidth-12)
+      const closed=mix(44,resting,Math.pow(1-f,1.6))
       const searchWidth=mix(closed,opened,e)
-      const intro=1-ramp(0,.29,f)
+      const intro=(1-ramp(0,.29,f))*(1-ramp(0,48,rise))
       header.style.setProperty('--rise',px(rise))
       header.style.setProperty('--intro',intro)
       header.classList.toggle('folded',intro===0)
       home.classList.toggle('folded',f>.001)
       dock.classList.toggle('morphing',f>.001&&f<.995||e>.001&&e<.995)
-      if(previousLift!==offset){
-        flowLayer.style.transform='translate3d(0,'+px(-offset)+',0)'
-        dock.style.transform=wash.style.transform='translate3d(0,'+px(offset)+',0)'
-        previousLift=offset
-      }
-      dock.style.setProperty('--intro',intro);dock.style.setProperty('--rise',px(rise))
-      shape(add,addY,plusWidth,102)
-      shape(search,searchY,searchWidth,f===1&&e===1?opened:width)
+      shape(add,rowY,plusWidth,102)
+      shape(search,rowY,searchWidth,e>0?opened:resting)
       plusIcon.style.setProperty('--plus-x',px(5*(1-plus)-22*plus/7))
       plusIcon.style.setProperty('--plus-scale',1+plus/7)
       word.style.setProperty('--word',1-ramp(.01,.212,f))
@@ -653,7 +652,7 @@ function createDockMotion(header,dock,revealTitles){
       addLens.style.opacity=.05+.82*ramp(.54,.85,f)
       const glint=Math.round(24+26*Math.sin(f*Math.PI)+6*f)+'%'
       search.style.setProperty('--glint',glint);add.style.setProperty('--glint',glint)
-      shield.style.setProperty('--guard-scale',(searchY+44)/52)
+      shield.style.setProperty('--guard-scale',(rowY+44)/52)
     }
   }
   function queue(){
@@ -915,6 +914,81 @@ home.addEventListener('scroll',()=>{
   if(activeView!=='home'||pressed)return
   holding=true;finishPress()
 },{passive:true})
+// Only a new, downward touch at the top belongs to pull-to-refresh. Never
+// claim a normal scroll, a drawer swipe, a long press or a native text gesture.
+const cancelHomePull=installHomePull()
+function installHomePull(){
+  const flow=$('homeFlow'),hint=$('pullStatus'),label=hint.querySelector('span')
+  const threshold=92
+  let drag=null,loading=false,cycle=0
+  const allowed=()=>activeView==='home'&&!document.hidden&&!busy&&!drawerOpen&&!$('sheet').open&&
+    home.scrollTop<=0&&!home.classList.contains('filtered')&&document.activeElement!==$('find')
+  function paint(offset,state){
+    flow.style.transform=offset?'translate3d(0,'+offset+'px,0)':''
+    hint.style.transform=offset?'translate(-50%,calc(-50% - '+offset/2+'px))':''
+    hint.style.opacity=Math.min(1,Math.max(0,(offset-14)/20))
+    if(hint.dataset.state===state)return
+    hint.dataset.state=state
+    label.textContent=state==='pulling'?'下拉刷新':state==='armed'?'松开刷新':state==='loading'?'正在刷新…':''
+  }
+  function cancel(){
+    if(!drag&&!loading)return
+    drag=null;loading=false;cycle++
+    flow.classList.remove('dragging')
+    paint(0,'idle')
+  }
+  async function reload(){
+    const id=++cycle
+    loading=true
+    paint(44,'loading')
+    try{
+      if(!paired){resumeConnection();toast(navigator.onLine===false?'网络离线，请检查连接。':'正在尝试重新连接…');return}
+      await Promise.all([refresh(true),new Promise(resolve=>setTimeout(resolve,380))])
+    }finally{if(cycle===id)cancel()}
+  }
+  home.addEventListener('touchstart',e=>{
+    if(loading)return
+    if(drag)cancel()
+    if(e.touches.length!==1||!allowed()||e.target.closest('#homeDock,.homeActions,input,textarea,select,a,[contenteditable]'))return
+    const p=e.touches[0]
+    drag={id:p.identifier,x:p.clientX,y:p.clientY,locked:false,armed:false}
+  },{passive:true})
+  home.addEventListener('touchmove',e=>{
+    if(!drag)return
+    const p=e.touches[0]
+    if(e.touches.length!==1||p.identifier!==drag.id||!allowed()||e.defaultPrevented)return cancel()
+    const dx=Math.abs(p.clientX-drag.x),dy=p.clientY-drag.y
+    if(!drag.locked){
+      if(Math.max(dx,Math.abs(dy))<6)return
+      if(dy<=dx*1.2)return cancel()
+      drag.locked=true;drawerTouch=null;touchRow=null
+      clearTimeout(holdTimer);holdTimer=0;guardHoldClick=true
+      pressed?.classList.remove('pressed')
+      flow.classList.add('dragging')
+    }
+    if(e.cancelable)e.preventDefault()
+    drag.armed=dy>=threshold
+    // Resist further travel after the release point, even on a very long swipe.
+    const offset=dy<threshold?Math.max(0,dy)*.62:threshold*.62+39*(1-Math.exp((threshold-dy)/130))
+    paint(Math.round(offset),drag.armed?'armed':'pulling')
+  },{passive:false})
+  home.addEventListener('touchend',e=>{
+    if(!drag)return
+    const p=e.changedTouches[0],g=drag
+    if(!g.locked){drag=null;return}
+    if(e.cancelable)e.preventDefault()
+    if(!g.armed||!p||g.id!==p.identifier||e.touches.length||p.clientY-g.y<threshold||!allowed())return cancel()
+    drag=null
+    flow.classList.remove('dragging')
+    reload()
+  },{passive:false})
+  home.addEventListener('touchcancel',cancel,{passive:true})
+  home.addEventListener('scroll',()=>{if(home.scrollTop>0)cancel()},{passive:true})
+  window.addEventListener('blur',cancel)
+  window.addEventListener('pagehide',cancel)
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)cancel()})
+  return cancel
+}
 const original=el('button','original','回到原对话')
 original.hidden=true
 $('chat').prepend(original)
@@ -1810,12 +1884,22 @@ function renderChat(t,first=false){
 messages.addEventListener('scroll',()=>{if(messages.scrollHeight-messages.scrollTop-messages.clientHeight<30)markVisibleReply(snapshot)},{passive:true})
 let ask=async()=>{throw Error('尚未连接')}
 let retryRead=false
-async function refresh(manual=false){
+function refresh(manual=false){
   if(busy||!paired||document.hidden)return
-  if(reading){retryRead=true;return}
-  reading=true
-  const id=current,viewVersion=route,session=ws
-  if(manual)$('refreshList').classList.add('syncing')
+  if(reading){
+    // A manual pull can share a live poll for this exact view and connection.
+    if(!current&&reading.route===route&&reading.session===ws&&(manual||reading.manual)){
+      reading.manual=true
+      return reading.done
+    }
+    retryRead=true;return
+  }
+  const request=reading={route,session:ws,manual}
+  request.done=readView(request)
+  return request.done
+}
+async function readView(request){
+  const id=current,{route:viewVersion,session}=request
   try{
     if(id){
       const epoch=draftEpoch,t=await ask({op:'read',id})
@@ -1826,15 +1910,14 @@ async function refresh(manual=false){
       if(viewVersion===route&&session===ws&&!current&&!busy){
         renderList(r)
         lastListSync=Date.now();syncDrawer()
-        if(manual)toast('对话已刷新')
+        if(request.manual)toast('对话已刷新')
       }
     }
   }catch(e){if(paired&&session===ws&&viewVersion===route)toast(e.message)}finally{
-    reading=false;$('refreshList').classList.remove('syncing')
+    reading=false
     if(retryRead){retryRead=false;queueMicrotask(()=>refresh())}
   }
 }
-$('refreshList').onclick=()=>{if(!paired){resumeConnection();return}refresh(true)}
 let route=0,openingId=null,pendingRead='',openTimer=0
 function selectAfterSync(id=''){
   rowNodes.get(pendingRead)?.classList.remove('waiting')

@@ -20,9 +20,8 @@ function paintPalette(choice){
   const status=document.querySelector('meta[name=apple-mobile-web-app-status-bar-style]')
   const glassTone=name==='white'?'#fafbfd':name==='green'?(dark?'#12332b':'#dff8ef'):(dark?'#1c2b45':'#e1ebfd')
   theme.content=glass?glassTone:dark?(name==='green'?'#121b18':'#101c30'):'#ffffff'
-  // Let the glass surface extend behind the Dynamic Island. An opaque
-  // default status bar creates a black band that cannot match the artwork.
-  if(status)status.content=glass&&name!=='white'?'black-translucent':'default'
+  // Extend dark glass under light status icons. Keep dark icons on light palettes.
+  if(status)status.content=glass&&dark?'black-translucent':'default'
   return name
 }
 paintPalette(savedPalette)
