@@ -19,26 +19,44 @@ function syncDrawer(){
   $('drawerNotificationCheck').hidden=$('pushCheck')?.hidden!==false
   $('drawerNotifications').disabled=$('pushToggle').hidden||$('pushToggle').disabled
 }
+const drawer=$('sideDrawer'),scrim=$('drawerScrim'),homeHeader=$('brand').closest('header')
 function openDrawer(){
-  if(activeView!=='home')return
+  if(drawerOpen||activeView!=='home'||$('sheet').open)return
   cancelHomePull()
-  clearTimeout(drawerTimer);drawerOpen=true
+  clearTimeout(drawerTimer);drawerOpen=true;drawerTouch=null
   $('brand').setAttribute('aria-expanded','true')
-  $('sideDrawer').hidden=false;$('drawerScrim').hidden=false
-  $('sideDrawer').classList.remove('closing');$('drawerScrim').classList.remove('closing')
-  $('sideDrawer').classList.add('open');$('drawerScrim').classList.add('open')
-  $('sideDrawer').setAttribute('aria-hidden','false');$('home').inert=true
+  const fresh=drawer.hidden
+  drawer.hidden=scrim.hidden=drawer.inert=false
+  drawer.setAttribute('aria-hidden','false')
   syncDrawer()
-  if($('brand').matches(':focus-visible'))$('sideDrawer').focus({preventScroll:true})
+  if(fresh){
+    drawer.scrollTop=0
+    // Establish the offscreen position once. A reversal keeps the live transition.
+    if(!reduced())void drawer.offsetWidth
+  }
+  drawer.classList.add('open');scrim.classList.add('open')
+  drawer.focus({preventScroll:true})
+  homeHeader.inert=$('home').inert=true
+}
+function hideDrawer(){
+  if(drawerOpen)return
+  clearTimeout(drawerTimer)
+  drawer.hidden=scrim.hidden=true
 }
 function closeDrawer(){
-  if(!drawerOpen&&$('sideDrawer').hidden)return
+  if(!drawerOpen)return
+  drawerOpen=false;drawerTouch=null
   $('brand').setAttribute('aria-expanded','false')
-  clearTimeout(drawerTimer);drawerOpen=false;$('sideDrawer').classList.remove('open');$('drawerScrim').classList.remove('open')
-  $('sideDrawer').classList.add('closing');$('drawerScrim').classList.add('closing')
-  if($('sideDrawer').contains(document.activeElement))$('brand').focus({preventScroll:true})
-  $('sideDrawer').setAttribute('aria-hidden','true');$('home').inert=false
-  drawerTimer=setTimeout(()=>{if(!drawerOpen){$('sideDrawer').hidden=true;$('drawerScrim').hidden=true;$('sideDrawer').classList.remove('closing');$('drawerScrim').classList.remove('closing')}},230)
+  homeHeader.inert=$('home').inert=false
+  if(drawer.contains(document.activeElement)){
+    const target=homeHeader.classList.contains('folded')?($('openFind').hidden?'new':'openFind'):'brand'
+    $(target).focus({preventScroll:true})
+  }
+  // The fading backdrop still absorbs taps. Neither layer can perform an action.
+  drawer.inert=true;drawer.setAttribute('aria-hidden','true')
+  drawer.classList.remove('open');scrim.classList.remove('open')
+  // A reversed fade may finish before the panel. Absorb the second tap even without motion.
+  drawerTimer=setTimeout(hideDrawer,reduced()?150:230)
 }
 function openDrawerDiagnostics(){
   const body=sheet('同步诊断'),list=el('div','drawerDiagnostics','')
@@ -55,6 +73,7 @@ function drawerGestureStart(e){
     drawerTouch={id:p.identifier,x:p.clientX,y:p.clientY,locked:false,mode:'close'}
     return
   }
+  if(!drawer.hidden||!$('home').contains(e.target))return
   const thread=e.target.closest('.thread')
   if(e.target.closest('button,input,textarea,select,a,dialog,[contenteditable],header')&&!thread)return
   drawerTouch={id:p.identifier,x:p.clientX,y:p.clientY,locked:false,mode:'open'}
@@ -74,15 +93,24 @@ function drawerGestureEnd(e){
   const g=drawerTouch,p=e.changedTouches[0];drawerTouch=null
   if(!g||!p||p.identifier!==g.id)return
   const dx=p.clientX-g.x,dy=Math.abs(p.clientY-g.y)
-  if(!g.locked||Math.abs(dx)<=Math.max(48,innerWidth*.12)||Math.abs(dx)<=dy*1.2)return
+  const travel=g.mode==='open'?dx:-dx
+  if(!g.locked||e.touches.length||travel<=Math.max(48,innerWidth*.12,dy*1.2))return
   if(e.cancelable)e.preventDefault();g.mode==='open'?openDrawer():closeDrawer()
 }
 document.addEventListener('touchstart',drawerGestureStart,{passive:true,capture:true})
 document.addEventListener('touchmove',drawerGestureMove,{passive:false,capture:true})
 document.addEventListener('touchend',drawerGestureEnd,{passive:false,capture:true})
 document.addEventListener('touchcancel',()=>{drawerTouch=null},{passive:true,capture:true})
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&drawerOpen&&!$('sheet').open){e.preventDefault();closeDrawer()}})
-$('drawerScrim').onclick=closeDrawer
+document.addEventListener('keydown',e=>{
+  if(!drawerOpen||$('sheet').open||e.defaultPrevented||e.isComposing)return
+  if(e.key==='Escape'){e.preventDefault();closeDrawer();return}
+  if(e.key!=='Tab'||e.altKey||e.ctrlKey||e.metaKey)return
+  const buttons=[...drawer.querySelectorAll('button:enabled:not([hidden])')]
+  const i=buttons.indexOf(document.activeElement)
+  const next=e.shiftKey?(i<=0?buttons.length-1:i-1):(i+1)%buttons.length
+  e.preventDefault();buttons[next].focus()
+})
+scrim.onclick=$('drawerClose').onclick=closeDrawer
 $('drawerRefresh').onclick=()=>{if(!paired){resumeConnection();return}refresh(true)}
 $('drawerReconnect').onclick=()=>{if(paired){wakePhone();refresh(true)}else retryConnection()}
 $('drawerNotifications').onclick=()=>$('pushToggle').click()
@@ -166,7 +194,7 @@ async function openDevices(){
 $('drawerDiagnostics').onclick=openDrawerDiagnostics
 $('drawerGuide').onclick=()=>{
   const body=sheet('使用说明'),list=el('div','drawerDiagnostics','')
-  for(const [label,value] of [['刷新对话','在列表顶部下拉，看到「松开刷新」后松手'],['打开侧边栏','点左上角的三横线或标题，也可以右滑'],['收起侧边栏','向左滑动，或点外面的遮罩'],['对话操作','长按对话可置顶、归档、删除等'],['任务通知','先添加到主屏幕，再开启任务通知']]){const row=el('div','drawerDiagnosticRow','');row.append(el('span','',label),el('b','',value));list.append(row)}
+  for(const [label,value] of [['刷新对话','在列表顶部下拉，看到「松开刷新」后松手'],['打开侧边栏','点左上角的三横线或标题，也可以右滑'],['收起侧边栏','点右上角的关闭键、点外面或向左滑动'],['对话操作','长按对话可置顶、归档、删除等'],['任务通知','先添加到主屏幕，再开启任务通知']]){const row=el('div','drawerDiagnosticRow','');row.append(el('span','',label),el('b','',value));list.append(row)}
   body.append(list)
 }
 $('drawerReload').onclick=()=>{closeDrawer();setTimeout(()=>location.reload(),230)}
@@ -334,10 +362,24 @@ function layout(){
   const top=keepReading?messages.scrollTop:0
   shell.style.setProperty('--visible',height+'px')
   shell.style.setProperty('--pan',offset+'px')
+  // Top-layer dialogs use the layout viewport, even above an on-screen keyboard.
+  shell.style.setProperty('--covered',Math.max(0,innerHeight-height-offset)+'px')
   if(up!==keyboard){
     keyboard=up;shell.classList.toggle('typing',up);expandTools(false)
   }
   shell.classList.toggle('short',up&&height<325)
+  shell.classList.toggle('shallow',up&&height<250)
+  shell.classList.toggle('enteringCode',activeView==='gate'&&document.activeElement===$('homeCode')&&height<440)
+  if(activeView==='gate'&&document.activeElement===$('homeCode')&&!$('joinHome').hidden){
+    const box=$('gate'),view=box.getBoundingClientRect()
+    const input=$('homeCode').getBoundingClientRect(),submit=$('joinNow').getBoundingClientRect()
+    const dy=Math.min(input.top-view.top-6,Math.max(0,submit.bottom-view.bottom+8))
+    if(Math.abs(dy)>1)box.scrollTop+=dy
+  }
+  if(up&&document.activeElement===composer){
+    const dock=$('bottom')
+    if(dock.scrollHeight>dock.clientHeight+1)dock.scrollTop=dock.scrollHeight
+  }
   if($('sheet').open&&$('sheet').classList.contains('threadMenuSheet'))placeThreadMenu()
   if(keepReading)messages.scrollTop=top
   if(activeView==='chat'&&atBottom)messages.scrollTop=messages.scrollHeight
@@ -352,6 +394,8 @@ for(const event of ['resize','scroll'])vv?.addEventListener(event,scheduleLayout
 window.addEventListener('resize',scheduleLayout)
 window.addEventListener('scroll',scheduleLayout,{passive:true})
 window.addEventListener('pageshow',scheduleLayout)
+$('homeCode').addEventListener('focus',scheduleLayout)
+$('homeCode').addEventListener('blur',scheduleLayout)
 vv?.addEventListener('scrollend',scheduleLayout,{passive:true})
 // During keyboard animation the visual viewport can settle without a final
 // resize event. Only remeasure while focus is changing, never scroll the log.
@@ -779,7 +823,8 @@ function renderList(data,top=home.scrollTop){
   rowsData=threads
   if(freshList)flushBackgroundDrafts(threads)
   const all=new Map(threads.filter(t=>t.id).map(t=>[t.id,t])),rest=new Map(all),primary=[]
-  const matches=(t,group='')=>!query||[group,t.title,t.folder,t.id,labels[t.kind]].join(' ').toLowerCase().includes(query)
+  const projectNames=query?new Map(projects.map(p=>[p.id,p.name])):null
+  const matches=(t,group='')=>!query||[group,projectNames.get(t.projectId),t.title,t.folder,t.id,labels[t.kind]].join(' ').toLowerCase().includes(query)
   const redraw=()=>{holding=false;renderList(delayedList||sidebarData)}
   function group(key,name,items,project=false){
     const visible=items.filter(t=>matches(t,name))
@@ -841,8 +886,21 @@ document.addEventListener('click',e=>{
   if(!guardHoldClick||!e.detail||!e.target.closest('#sheet,#list'))return
   e.preventDefault();e.stopImmediatePropagation()
 },true)
-list.addEventListener('contextmenu',e=>{
-  if(e.target.closest('.thread')&&(touchRow||guardHoldClick))e.preventDefault()
+function threadContext(e,keyboard=false){
+  const row=e.target.closest('.thread')
+  if(!row)return
+  // Touch has its own hold timer and compatibility-click guard.
+  if(touchRow||guardHoldClick||e.pointerType==='touch'){e.preventDefault();return}
+  if(activeView!=='home'||busy||!paired||drawerOpen||$('sheet').open)return
+  e.preventDefault()
+  const r=row.getBoundingClientRect(),byKey=keyboard||(!e.clientX&&!e.clientY)
+  row.focus({preventScroll:true})
+  openThreadMenu(row.dataset.id,byKey?{x:r.left+r.width/2,y:r.bottom}:{x:e.clientX,y:e.clientY})
+  if(byKey)$('sheetBody').querySelector('.threadAction')?.focus({preventScroll:true})
+}
+list.addEventListener('contextmenu',e=>threadContext(e))
+list.addEventListener('keydown',e=>{
+  if(!e.isComposing&&(e.key==='ContextMenu'||(e.key==='F10'&&e.shiftKey)))threadContext(e,true)
 })
 // A tap that stops inertial scrolling may never synthesize "click" on mobile.
 list.addEventListener('touchstart',e=>{
@@ -971,7 +1029,8 @@ function installHomePull(){
       flow.classList.add('dragging')
     }
     if(e.cancelable)e.preventDefault()
-    drag.armed=dy>=threshold
+    if(dx>Math.max(12,dy*1.2))return cancel()
+    drag.armed=dy>=threshold&&dy>dx*1.2
     // Resist further travel after the release point, even on a very long swipe.
     const offset=dy<threshold?Math.max(0,dy)*.62:threshold*.62+39*(1-Math.exp((threshold-dy)/130))
     paint(Math.round(offset),drag.armed?'armed':'pulling')
@@ -981,7 +1040,9 @@ function installHomePull(){
     const p=e.changedTouches[0],g=drag
     if(!g.locked){drag=null;return}
     if(e.cancelable)e.preventDefault()
-    if(!g.armed||!p||g.id!==p.identifier||e.touches.length||p.clientY-g.y<threshold||!allowed())return cancel()
+    if(!g.armed||!p||g.id!==p.identifier||e.touches.length||!allowed())return cancel()
+    const dy=p.clientY-g.y
+    if(dy<threshold||dy<=Math.abs(p.clientX-g.x)*1.2)return cancel()
     drag=null
     flow.classList.remove('dragging')
     reload()
@@ -1023,9 +1084,17 @@ function drawFiles(){
     bar.append(b)
   }
 }
-$('pick').onclick=()=>$('picker').click()
+let pickingFor=null
+$('pick').onclick=()=>{pickingFor=current;$('picker').click()}
+$('picker').oncancel=()=>{pickingFor=null}
 $('picker').onchange=()=>{
-  const files=chosen().concat(Array.from($('picker').files));$('picker').value=''
+  const owner=pickingFor??current,selected=Array.from($('picker').files)
+  pickingFor=null;$('picker').value=''
+  if(!selected.length)return
+  if(!owner||owner!==current||activeView!=='chat'||busy){
+    toast('当前对话已变化或正在处理消息，未添加附件，请重新选择。');return
+  }
+  const files=chosen().concat(selected)
   if(files.length>4||files.some(f=>!f.size||f.size>12582912)||files.reduce((n,f)=>n+f.size,0)>25165824){toast('最多 4 个附件，每个 1 字节至 12 MB，合计不超过 24 MB。');return}
   picks.set(current,files);drawFiles();updateInput()
 }
@@ -1074,8 +1143,8 @@ function sheet(title){
   $('sheet').style.left='';$('sheet').style.top=''
   $('sheet').scrollTop=0
   if(downloadURL){URL.revokeObjectURL(downloadURL);downloadURL=''}
-  $('sheetTitle').textContent=title
-  const body=$('sheetBody');body.replaceChildren()
+  $('sheetTitle').textContent=title;$('sheetTitle').title=title
+  const body=$('sheetBody');body.replaceChildren();body.scrollTop=0;delete body.dataset.outputs
   if(!$('sheet').open)$('sheet').showModal()
   enter(body,0,6)
   return body
@@ -1126,9 +1195,8 @@ function openThreadMenu(id,point={}){
   threadMenuAnchor={x:point.x,y:point.y}
   requestAnimationFrame(placeThreadMenu)
 }
-function openProjectMenu(id){
-  const t=rowsData.find(row=>row.id===id),body=sheet('移至项目')
-  if(!t)return
+function openProjectMenu(t){
+  const id=t.id,body=sheet('移至项目')
   const note=el('p','threadMenuNote',t.title||'新对话'),list=el('div','threadProjectList','')
   body.append(note)
   list.append(threadActionButton('不归入项目','moveProject',{projectId:null}))
@@ -1138,10 +1206,12 @@ function openProjectMenu(id){
 }
 async function runThreadAction(action,options,button){
   const id=button.dataset.threadId
-  if(!id)return
-  if(action==='moveProject'&&!Object.hasOwn(options,'projectId')){openProjectMenu(id);return}
+  if(!id||!button.isConnected||!$('sheet').open)return
+  const t=rowsData.find(row=>row.id===id)
+  if(!t){dismissSheet();toast('这条对话已不在列表中，请刷新后重试。');return}
+  if(action==='moveProject'&&!Object.hasOwn(options,'projectId')){openProjectMenu(t);return}
   if(action==='rename'){
-    const t=rowsData.find(row=>row.id===id),name=window.prompt('新的对话名称',t?.title||'')
+    const name=window.prompt('新的对话名称',t.title||'')
     if(name===null)return
     options={...options,name}
   }
@@ -1291,7 +1361,7 @@ $('chooseModel').onclick=async()=>{
   }
   apply.onclick=()=>{
     if(id!==current||!$('sheet').open)return
-    prefs.set(id,{...prefs.get(id),model:selected.id,modelName:selected.name||selected.id,effort})
+    prefs.set(id,{...prefs.get(id),model:selected.id,modelName:selected.name||selected.id,image:selected.image,effort})
     drawTools(snapshot);$('sheet').close()
   }
   try{
@@ -1312,14 +1382,24 @@ $('chooseModel').onclick=async()=>{
     body.replaceChildren(rows,note,apply)
   }
 }
-$('outputs').onclick=()=>{
-  const body=sheet('对话文件')
-  for(const f of snapshot.files||[]){
+$('outputs').onclick=()=>drawOutputs(current,snapshot.files)
+function drawOutputs(id,files,body=sheet('对话文件')){
+  const top=body.scrollTop,focused=document.activeElement,nodes=[]
+  const old=new Map(Array.from(body.querySelectorAll('.resultFile'),b=>[b.fileKey,b]))
+  body.dataset.outputs=id
+  if(!files?.length)nodes.push(el('p','modelNote','当前对话没有可用文件。'))
+  for(const f of files||[]){
+    if(old.has(f.key)){nodes.push(old.get(f.key));continue}
     const b=el('button','resultFile','')
+    b.fileKey=f.key
     b.dataset.icon=/\.(png|jpe?g|webp|gif)$/i.test(f.name)?'photo':'file'
     b.append(el('span','fileName',f.name),el('small','',sizeLabel(f.size)))
-    b.onclick=()=>preview(f,current);body.append(b)
+    b.onclick=()=>{if(b.isConnected&&current===id)preview(f,id)}
+    nodes.push(b)
   }
+  patchRows(body,nodes)
+  if(nodes.includes(focused)&&document.activeElement!==focused)focused.focus({preventScroll:true})
+  body.scrollTop=top
 }
 const imageKinds=new Set(['image/jpeg','image/png','image/webp','image/gif'])
 const fileKinds={pdf:'application/pdf',zip:'application/zip',docx:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -1478,7 +1558,24 @@ async function preview(file,id){
   }catch(e){
     if(!active())return
     heading.textContent=e.message
-    const retry=el('button','solid','重新读取');retry.onclick=()=>preview(file,id);body.append(retry)
+    const retry=el('button','solid','重新读取')
+    retry.onclick=async()=>{
+      if(!active()||retry.disabled)return
+      retry.disabled=true
+      const listed=()=>snapshot?.files?.some(f=>f.key===file.key)
+      if(listed()){
+        if(reading&&reading.route===route&&reading.session===ws)await reading.done
+        else{
+          if(reading)await reading.done
+          if(active())await refresh()
+        }
+      }
+      if(!active())return
+      // A new export has a new key. Offer the updated list without guessing by filename.
+      if(!listed()){drawOutputs(id,snapshot?.files);return}
+      preview(file,id)
+    }
+    body.append(retry)
   }
 }
 $('stopPC').onclick=()=>{if(snapshot?.sharedTurn&&confirm('确定停止电脑端正在执行的这轮任务？'))act('stopDesktop',{turn:snapshot.sharedTurn})}
@@ -1596,7 +1693,7 @@ function textChanged(){
   dirty.add(id);cacheDrafts();clearTimeout(draftTimer)
   if(!composing)draftTimer=setTimeout(()=>{draftTimer=null;saveDraft(id,v)},300)
 }
-composer.addEventListener('compositionstart',()=>{composing=true;clearTimeout(draftTimer)})
+composer.addEventListener('compositionstart',()=>{composing=true;clearTimeout(draftTimer);draftTimer=null})
 composer.addEventListener('compositionend',()=>{composing=false;textChanged()})
 document.addEventListener('visibilitychange',()=>{if(document.hidden)flushDraft()})
 window.addEventListener('pagehide',flushDraft)
@@ -1629,6 +1726,7 @@ function updateInput(){
   $('stop').disabled=busy||!paired
   $('send').disabled=busy||!paired||!writable||(!$('input').value.trim()&&!chosen().length)
   for(const k of ['pick','chooseModel','modelBadge','moreTools','stopPC','outputs'])$(k).disabled=busy||!paired
+  for(const chip of $('attachments').querySelectorAll('button'))chip.disabled=busy
   if(!$('choiceCard').hidden)$('choiceCard').sync?.()
   $('back').disabled=busy&&openingId===null
   original.disabled=busy||!paired
@@ -1839,13 +1937,17 @@ function renderChat(t,first=false){
       /^(已排队，|消息仍在排队，|消息已离开队列，)/.test(t.notice||'')){
     t={...t,queuePreview:t.items.at(-1).text,items:t.items.slice(0,-1)}
   }
-  const prevState=snapshot?.state
+  const prevState=snapshot?.state,previousFiles=snapshot?.files
   snapshot=t;syncView(t);drawTools(t);if(first)drawFiles();const log=$('entries')
   $('title').firstElementChild.textContent=t.title;$('title').lastElementChild.textContent=subtitle(t)
   original.hidden=!t.originalId
   if(first){atBottom=true;$('jumpEnd').hidden=true;$('bottom').scrollTop=0;$('tools').scrollLeft=0}
   const previousHash=lastHash,hash=JSON.stringify([t.items,t.files])
   const fileHash=JSON.stringify(t.files||[])
+  const body=$('sheetBody')
+  if(panel.open&&body.dataset.outputs===t.id&&fileHash!==JSON.stringify(previousFiles||[])){
+    drawOutputs(t.id,t.files,body)
+  }
   t.legacyFiles=!t.items.some(m=>m.fileRefs!==undefined)
   if(first||hash!==lastHash){
     lastHash=hash
@@ -1974,6 +2076,7 @@ async function openChat(id){
     const t=await ask(id?{op:'read',id}:{op:'new'})
     if(turn!==route||session!==ws||!paired)return
     if(!t?.id||id&&id!==t.id)throw Error('会话编号不匹配，请回到列表重试。')
+    if(old!==t.id)dismissSheet()
     stopOpening();current=t.id;selectedThread=t.id;draftEpoch++;composing=false
     updateBackDot()
     try{if(t.target)sessionStorage.setItem('pc-open:'+pageURL,t.target)}catch{}
@@ -2003,10 +2106,17 @@ $('new').onclick=()=>openChat('')
 $('input').oninput=textChanged
 async function act(op,extra={}){
   if(busy||!current||!paired)return
+  if(op==='send'){
+    const selected=prefs.get(current)
+    if(extra.queue&&selected?.model){toast('排队发送需要先将模型切换为「跟随对话」。');return}
+    if(selected?.model&&selected.image===false&&chosen().some(f=>/\.(?:jpe?g|png|gif|webp)$/i.test(f.name))){
+      toast('这个模型不支持图片，请切换模型或移除图片。');return
+    }
+  }
   expandTools(false);busy=true;updateInput();const id=current,keys=[],files=chosen(),pref=prefs.get(id)||{}
   try{
     if(op==='send'){
-      draftEpoch++;clearTimeout(draftTimer)
+      draftEpoch++;clearTimeout(draftTimer);draftTimer=null
       if(syncOn(id)){
         if(dirty.has(id))await saveDraft(id,$('input').value)
         await draftWrites
@@ -2018,6 +2128,10 @@ async function act(op,extra={}){
       if(pref.model){extra.model=pref.model;extra.effort=pref.effort}
     }
     const result=await ask({op,id,...extra})
+    if(op==='decide'&&result?.ok&&current===id&&snapshot?.approval?.key===extra.key){
+      // A confirmed decision consumes this exact request. The next read may take a while.
+      renderChat({...snapshot,approval:null,draft:undefined})
+    }
     if(op==='send'){
       picks.delete(id);drawFiles()
       if(result.draft&&!result.draft.conflict)rememberDraft(id,result.draft)
@@ -2810,7 +2924,7 @@ async function connect(){
             const list=await ask({op:'list'})
             if(ws!==socket||!paired||prior!==current)return
             renderList(list);updateBackDot()
-            if(!list.threads.some(t=>t.id===current)){current='';snapshot=null}
+            if(!list.threads.some(t=>t.id===current)){dismissSheet();current='';snapshot=null}
           }catch{if(ws!==socket||!paired)return}
         }
         if(ws!==socket||!paired)return
