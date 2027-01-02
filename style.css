@@ -652,6 +652,7 @@ pre{background:var(--code);color:var(--ink);font-size:14px;tab-size:2}
     --ice:rgba(24,54,46,.76);--elevated:rgba(22,44,38,.93);--key:#008662;--bubble:linear-gradient(135deg,#078262,#00674c)
   }
 }
+:root[data-ui=glass] html{background:var(--chrome)}
 :root[data-ui=glass] body{background:var(--bg);color:var(--ink)}
 :root[data-ui=glass] #shell{--pad:18px;--dock:13px;--top:env(safe-area-inset-top,0px);--low:env(safe-area-inset-bottom,0px);isolation:isolate;background:var(--wall);overflow:hidden}
 :root[data-ui=glass] #shell::before{content:"";position:absolute;left:0;right:0;bottom:0;height:min(19%,160px);background:var(--wave) center bottom/100% 100% no-repeat;opacity:var(--wave-alpha);pointer-events:none;z-index:-1}
