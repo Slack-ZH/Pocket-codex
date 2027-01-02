@@ -17,8 +17,10 @@ function paintPalette(choice){
   const dark=name!=='white'&&systemDark.matches
   document.querySelector('meta[name=color-scheme]').content=dark?'dark':'light'
   const theme=document.querySelector('meta[name=theme-color]')
+  const status=document.querySelector('meta[name=apple-mobile-web-app-status-bar-style]')
   const glassTone=name==='white'?'#fafbfd':name==='green'?(dark?'#12332b':'#dff8ef'):(dark?'#1c2b45':'#e1ebfd')
   theme.content=glass?glassTone:dark?(name==='green'?'#121b18':'#101c30'):'#ffffff'
+  if(status)status.content=glass&&name!=='white'?'black-translucent':'default'
   return name
 }
 paintPalette(savedPalette)

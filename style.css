@@ -1330,3 +1330,11 @@ pre{background:var(--code);color:var(--ink);font-size:14px;tab-size:2}
 :root[data-ui=glass] #shell[data-view=home]::after{display:none}
 :root[data-ui=glass] #shell[data-view=home] :is(#homeWash,#homeShield){background-image:var(--home-art)}
 /* End home backdrop. */
+
+/* Keep the iOS safe area on the same first tone as the glass artwork. */
+:root[data-ui=glass] #shell[data-view=home]::after{
+  content:"";display:block;position:absolute;inset:0 0 auto;height:var(--top,0px);
+  background:var(--chrome);opacity:1;pointer-events:none;z-index:0
+}
+:root[data-ui=glass][data-palette=white] #shell[data-view=home]::after{background:var(--paper)}
+/* The overlay only occupies the safe-area inset and never covers the header controls. */
