@@ -167,7 +167,7 @@ $('drawerGuide').onclick=()=>{
   body.append(list)
 }
 $('drawerReload').onclick=()=>{closeDrawer();setTimeout(()=>location.reload(),230)}
-$('drawerAbout').onclick=()=>{const body=sheet('关于 Pocket Codex');body.append(el('p','modelNote','网页版 74'),el('p','modelNote','用于查看 Codex 对话、发送消息、接收任务状态和通知。'))}
+$('drawerAbout').onclick=()=>{const body=sheet('关于 Pocket Codex');body.append(el('p','modelNote','网页版 77'),el('p','modelNote','用于查看 Codex 对话、发送消息、接收任务状态和通知。'))}
 function setPalette(choice){
   savedPalette=choice
   const name=paintPalette(choice)
@@ -179,6 +179,7 @@ setPalette(savedPalette)
 function applyUIStyle(mode){
   uiStyle=mode==='classic'?'classic':'glass'
   setPalette(savedPalette)
+  homeDock.sync(true)
   for(const b of document.querySelectorAll('.uiStyleChoice'))b.setAttribute('aria-pressed',String(b.dataset.ui===uiStyle))
   syncDrawer()
   if(activeView==='chat')resize()
@@ -257,6 +258,7 @@ function show(name,fromSwipe=false){
     enter($('title'),10,0,190)
   }else if(name!==prev){
     if(name==='home'&&prev==='chat')$('home').scrollTop=homeTop
+    if(name==='home')homeDock.sync(true)
     if(!fromSwipe)enter($(name),prev==='chat'?-16:0,prev==='gate'?7:0,215)
   }
   scheduleLayout()
@@ -470,6 +472,186 @@ function updateBackDot(){
   $('back').setAttribute('aria-label',other?'返回对话列表，有未读回复':'返回对话列表')
 }
 const list=$('list'),home=$('home')
+const dockThreshold=59,dockRelease=46,dockClearance=55
+const homeDock=installHomeDock()
+function installHomeDock(){
+  const header=shell.querySelector('header'),dock=$('homeDock'),find=$('find'),open=$('openFind')
+  const clear=$('clearFind'),searchBox=$('searchBox')
+  let compact=false,editing=false,returnTop=null,blurTimer
+  let passing=new Map()
+  const motion=createDockMotion(header,dock,revealTitles)
+  // The actual text stays in its row. Only measure the few rows crossing the controls.
+  function revealTitles(amount){
+    const next=new Map()
+    if(amount&&list.children.length){
+      const rows=list.children,origin=list.getBoundingClientRect().top-home.getBoundingClientRect().top
+      let lo=0,hi=rows.length
+      while(lo<hi){
+        const mid=(lo+hi)>>1,row=rows[mid]
+        if(origin+row.offsetTop+row.offsetHeight<0)lo=mid+1
+        else hi=mid
+      }
+      for(let i=lo;i<rows.length;i++){
+        const row=rows[i],y=origin+row.offsetTop+row.offsetHeight/2
+        if(y>=79)break
+        const label=row.querySelector('.groupName,.threadName')
+        if(!label)continue
+        const weight=amount*Math.min(1,(79-y)/37)
+        const dx=Math.max(0,dockClearance-label.offsetLeft)
+        const width=row.clientWidth-label.offsetLeft-(2*dockClearance-label.offsetLeft)*weight
+        next.set(label,[dx*weight,Math.max(0,width)])
+      }
+    }
+    for(const label of passing.keys())if(!next.has(label)){
+      label.style.translate='';label.style.maxWidth=''
+    }
+    for(const [label,[dx,width]] of next){
+      if(passing.get(label)?.[1]===width&&passing.get(label)[0]===dx)continue
+      label.style.translate=dx+'px'
+      label.style.maxWidth=width+'px'
+    }
+    passing=next
+  }
+  function sync(immediate=false){
+    const glass=uiStyle==='glass',top=home.scrollTop
+    if(!glass){returnTop=null;editing=false}
+    compact=glass&&(returnTop!==null||top>=dockThreshold||compact&&top>dockRelease)
+    const searching=compact&&(editing||!!find.value||document.activeElement===find)
+    home.classList.toggle('searching',searching)
+    home.classList.toggle('filtered',returnTop!==null)
+    open.hidden=!compact||searching
+    find.inert=!open.hidden
+    clear.hidden=!searching&&!find.value
+    clear.setAttribute('aria-label',searching?'关闭搜索':'清空搜索')
+    motion.update(compact,searching||document.activeElement===find,top,immediate||!glass)
+  }
+  function filter(){
+    searchFolded.clear()
+    if(!pressed)holding=false
+    const restore=find.value?null:returnTop
+    if(!find.value)returnTop=null
+    else if(compact&&returnTop===null)returnTop=home.scrollTop
+    // Update the available height before restoring the saved offset, including at the very end.
+    home.classList.toggle('filtered',returnTop!==null)
+    renderList(delayedList||sidebarData,restore??0)
+  }
+  function closeSearch(keyboard=false){
+    const wasCompact=compact,hadQuery=!!find.value
+    if(wasCompact)find.blur()
+    clearTimeout(blurTimer)
+    editing=false
+    find.value=''
+    if(hadQuery)filter()
+    else sync()
+    if(!wasCompact)find.focus({preventScroll:true})
+    else if(keyboard&&!open.hidden)open.focus({preventScroll:true})
+  }
+  open.onclick=()=>{
+    editing=true;sync()
+    find.focus({preventScroll:true})
+  }
+  searchBox.addEventListener('focusin',e=>{
+    clearTimeout(blurTimer)
+    if(e.target!==open){editing=true;sync()}
+  })
+  searchBox.addEventListener('focusout',()=>{
+    clearTimeout(blurTimer)
+    blurTimer=setTimeout(()=>{
+      if(searchBox.contains(document.activeElement))return
+      editing=false
+      if(!home.hidden)sync()
+    },150)
+  })
+  find.oninput=filter
+  find.onkeydown=e=>{if(!e.isComposing&&e.key==='Enter')find.blur()}
+  document.addEventListener('keydown',e=>{
+    if(e.key!=='Escape'||e.isComposing||e.defaultPrevented||activeView!=='home'||drawerOpen||$('sheet').open)return
+    if(!editing&&!find.value)return
+    e.preventDefault();closeSearch(true)
+  })
+  clear.onmousedown=e=>e.preventDefault()
+  clear.onclick=()=>closeSearch()
+  // The animated bottom padding changes the content box on every frame.
+  const resize=()=>{if(!home.hidden)sync(true)}
+  if(window.ResizeObserver)new ResizeObserver(resize).observe(home,{box:'border-box'})
+  else window.addEventListener('resize',resize)
+  home.addEventListener('scroll',()=>{if(!home.hidden)sync()},{passive:true})
+  return {sync,reset(){clearTimeout(blurTimer);editing=compact=false;returnTop=null;home.scrollTop=0;sync(true)}}
+}
+// All controls work synchronously. Loading the local optics engine only adds motion and rim highlights.
+function createDockMotion(header,dock,revealTitles){
+  const clamp=x=>Math.max(0,Math.min(1,x))
+  const mix=(a,b,t)=>a+(b-a)*t
+  const ramp=(a,b,x)=>{const t=clamp((x-a)/(b-a));return t*t*(3-2*t)}
+  const px=n=>n.toFixed(2)+'px'
+  let fold=0,spread=0,rise=0,frame=0,glide,widen,follow
+  let width=0,lastDraw='',motionInitStarted=false
+  function draw(){
+    frame=0
+    if(!width||home.hidden)return
+    const f=clamp(fold),e=clamp(spread),key=[width,f,e,rise].join('/')
+    const lift=ramp(.2,1,f),flow=ramp(.47,.84,f)*(1-ramp(.02,.56,e))
+    if(key!==lastDraw){
+      lastDraw=key
+      const plus=ramp(0,.63,f),plusWidth=mix(102,44,plus)
+      const addY=mix(Math.max(8,63-rise),8,ramp(.09,1,f))
+      const searchY=mix(120-rise,8,lift)
+      const closed=mix(44,width,Math.pow(1-f,1.6))
+      const opened=width-(plusWidth+9)*ramp(.01,.21,f)
+      const searchWidth=mix(closed,opened,e)
+      const intro=1-ramp(0,.29,f)
+      const set=(name,value)=>dock.style.setProperty('--'+name,value)
+      header.style.setProperty('--rise',px(rise))
+      header.style.setProperty('--intro',intro)
+      header.classList.toggle('folded',intro===0)
+      home.classList.toggle('folded',f>.001)
+      home.style.setProperty('--lift',px(44*lift))
+      set('intro',intro);set('rise',px(rise))
+      set('add-y',px(addY));set('add-width',px(plusWidth))
+      set('plus-x',px(5*(1-plus)));set('plus-scale',1+plus/7)
+      set('word',1-ramp(.01,.212,f))
+      set('search-y',px(searchY));set('search-width',px(searchWidth))
+      set('input-alpha',1-ramp(.02,.3,f)*(1-ramp(.32,.87,e)))
+      set('search-lens',.05+.77*ramp(.72,.995,f)*(1-e));set('plus-lens',.05+.82*ramp(.54,.85,f))
+      set('glint',(24+26*Math.sin(f*Math.PI)+6*f).toFixed(1)+'%')
+      set('guard',px(searchY+44))
+    }
+    revealTitles(flow)
+  }
+  function queue(){if(!frame)frame=requestAnimationFrame(draw)}
+  async function enableMotion(){
+    motionInitStarted=true
+    try{
+      const {createGlass,createSpring}=await import('./liquid-glass.js?v=77')
+      glide=createSpring(fold,v=>{fold=v;queue()},{stiffness:245,damping:28})
+      widen=createSpring(spread,v=>{spread=v;queue()},{stiffness:590,damping:43})
+      follow=createSpring(rise,v=>{rise=v;queue()},{stiffness:2550,damping:88})
+      if(matchMedia('(prefers-reduced-transparency: reduce), (prefers-contrast: more)').matches)return
+      if(!window.ResizeObserver||!document.createElement('canvas').getContext('2d'))return
+      for(const lens of dock.querySelectorAll('.homeLens')){
+        createGlass(lens,{width:44,height:44,radius:22,bezel:.37,curvature:3.4,refraction:5,
+          chroma:0,specular:lens.parentElement.id==='new'?.38:.28,specularWidth:1.3,lightAngle:-121})
+      }
+    }catch{
+      // A blocked optional module or a missing canvas must never disable search.
+    }
+  }
+  function update(compact,editing,top,immediate){
+    width=dock.clientWidth
+    if(!width||uiStyle!=='glass'){revealTitles(0);return}
+    if(!motionInitStarted)enableMotion()
+    const target=Math.max(0,Math.min(dockThreshold,top))
+    if(!glide){fold=+compact;spread=+editing;rise=target}
+    else{
+      if(immediate||glide.target!==+compact)glide.set(+compact,{immediate})
+      if(immediate||widen.target!==+editing)widen.set(+editing,{immediate})
+      if(immediate||follow.target!==target)follow.set(target,{immediate:immediate||Math.abs(target-rise)<=32})
+    }
+    if(frame)cancelAnimationFrame(frame)
+    draw()
+  }
+  return {update}
+}
 const none=el('p','empty','')
 function subtitle(t){
   return [labels[t.kind],t.folder,t.id?.slice(-6)].filter(Boolean).join(' · ')
@@ -536,10 +718,10 @@ function groupNode(key,type,label,click=null,open=true){
   }
   return node
 }
-function renderList(data){
+function renderList(data,top=home.scrollTop){
   if(holding){delayedList=data;return}
   delayedList=null
-  const query=$('find').value.trim().toLowerCase(),top=home.scrollTop
+  const query=$('find').value.trim().toLowerCase()
   const freshList=data!==sidebarData
   sidebarData=Array.isArray(data)?{threads:data}:data
   const {threads,projects=[],sections=[]}=sidebarData
@@ -594,6 +776,7 @@ function renderList(data){
   }
   patchRows(list,primary)
   if(home.scrollTop!==top)home.scrollTop=top
+  if(!home.hidden)homeDock.sync()
   $('list').removeAttribute('aria-busy')
 }
 let pressed=null,touchRow=null,clickGuard=null,holdTimer=0,holdTriggered=false
@@ -685,20 +868,6 @@ home.addEventListener('scroll',()=>{
   if(activeView!=='home'||pressed)return
   holding=true;finishPress()
 },{passive:true})
-$('find').oninput=()=>{
-  searchFolded.clear()
-  if(!pressed)holding=false
-  $('clearFind').hidden=!$('find').value
-  home.scrollTop=0
-  renderList(delayedList||sidebarData)
-}
-$('find').onkeydown=e=>{
-  if(e.isComposing)return
-  if(e.key==='Enter')e.target.blur()
-  if(e.key==='Escape')$('clearFind').click()
-}
-$('clearFind').onmousedown=e=>e.preventDefault()
-$('clearFind').onclick=()=>{$('find').value='';$('find').oninput();$('find').focus({preventScroll:true})}
 const original=el('button','original','回到原对话')
 original.hidden=true
 $('chat').prepend(original)
@@ -1872,6 +2041,7 @@ function resetEdge(){
   if(!g.preview)return
   home.hidden=true;home.inert=false;home.classList.remove('edgePreview')
   for(const key of ['top','left','width','transform'])home.style[key]=''
+  if(g.header)g.header.style.transform=''
   chatPage.classList.remove('edgeDrag','edgeFromRight');chatPage.style.transform=''
 }
 function startPreview(g){
@@ -1879,7 +2049,9 @@ function startPreview(g){
   g.preview=true
   for(const a of chatPage.getAnimations())if(a.id==='pc-enter')a.cancel()
   home.inert=true;home.classList.add('edgePreview')
-  home.style.top=chatPage.offsetTop+'px';home.style.left=chatPage.offsetLeft+'px'
+  // In the glass view the toolbar shares the list's safe-area origin.
+  if(uiStyle==='glass')g.header=shell.querySelector('header')
+  home.style.top=g.header?'var(--top)':chatPage.offsetTop+'px';home.style.left=chatPage.offsetLeft+'px'
   home.style.width=g.width+'px'
   home.hidden=false;home.scrollTop=homeTop
   chatPage.classList.toggle('edgeFromRight',g.dir<0)
@@ -1889,6 +2061,7 @@ function paintEdge(g){
   g.frame=0
   if(g!==edge||!g.preview)return
   chatPage.style.transform='translate3d('+(g.dir*g.dx)+'px,0,0)'
+  if(g.header)g.header.style.transform=chatPage.style.transform
   home.style.transform='translate3d('+(g.dir*(g.dx-g.width)*.18)+'px,0,0)'
 }
 function settleEdge(commit){
@@ -1905,7 +2078,10 @@ function settleEdge(commit){
   cancelAnimationFrame(g.frame);paintEdge(g)
   const settings={duration:commit?Math.round(125+85*(1-g.dx/g.width)):155,
     easing:'cubic-bezier(.2,.75,.26,1)',fill:'forwards'}
-  for(const [node,to] of [[chatPage,commit?g.dir*g.width:0],[home,commit?0:-g.dir*g.width*.18]]){
+  const slideTo=commit?g.dir*g.width:0
+  const layers=[[chatPage,slideTo],[home,commit?0:-g.dir*g.width*.18]]
+  if(g.header)layers.push([g.header,slideTo])
+  for(const [node,to] of layers){
     g.animations.push(node.animate([{transform:node.style.transform},
       {transform:'translate3d('+to+'px,0,0)'}],settings))
   }
@@ -2325,6 +2501,7 @@ function expired(){
   $('changeDevice').hidden=true
   resetAddress()
   route++;pendingRead='';stopOpening();busy=false;rowsData=[];delayedList=null;rowNodes.clear();$('find').value='';$('clearFind').hidden=true
+  homeDock.reset()
   sidebarData={threads:[]};selectedThread='';groupNodes.clear();folded.clear();expanded.clear();searchFolded.clear()
   noticeId='';seenReplies.clear();listEstablished=false;try{localStorage.removeItem(receiptKey)}catch{}
   try{sessionStorage.removeItem('pc-open:'+pageURL)}catch{}

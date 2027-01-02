@@ -743,6 +743,7 @@ pre{background:var(--code);color:var(--ink);font-size:14px;tab-size:2}
 /* Conversation and the two-row composer. The viewport and focus handlers own positioning. */
 :root[data-ui=glass] #chat{background:transparent}
 :root[data-ui=glass] #chat.edgeDrag,:root[data-ui=glass] #home.edgePreview{background:var(--wall)}
+:root[data-ui=glass] #shell[data-view=chat]:has(>#home.edgePreview)>header{z-index:2;pointer-events:none;will-change:transform}
 :root[data-ui=glass] #log{padding:26px calc(var(--pad) + 3px) 7px;scrollbar-width:none}
 :root[data-ui=glass] .msg{font-weight:410;line-height:1.64;font-size:16px;letter-spacing:0;margin:0 0 24px;max-width:100%}
 :root[data-ui=glass] #entries .msg:last-child{margin-bottom:14px}
@@ -1199,3 +1200,111 @@ pre{background:var(--code);color:var(--ink);font-size:14px;tab-size:2}
 :root[data-ui=glass] #shell.typing:not(.expanded) #chat #bottom:has(#choiceCard:not([hidden])) #compose:has(#input:focus) #modelBadge::after{display:none}
 :root[data-ui=glass] #shell.typing:not(.expanded) #chat #bottom:has(#choiceCard:not([hidden])) #compose #input:focus{grid-area:1/3;min-width:0;max-height:44px;padding-inline:4px}
 :root[data-ui=glass] #shell.typing:not(.expanded) #chat #bottom:has(#choiceCard:not([hidden])) #compose:has(#input:focus) :is(#send,#stop){grid-area:1/4}
+
+/* Home toolbar. Keep the same input and actions in both appearances. */
+#homeDock{display:contents}
+#homeWash,#homeShield,.homeLens{display:none}
+:root[data-ui=glass] #shell[data-view=home]>header{
+  position:absolute;z-index:4;top:var(--top);left:env(safe-area-inset-left,0px);right:env(safe-area-inset-right,0px);
+  min-height:44px;height:44px;margin:8px 0 0;opacity:var(--intro,1);transform:translateY(calc(-1 * var(--rise,0px)))
+}
+:root[data-ui=glass] #shell[data-view=home]>header.folded,
+:root[data-ui=glass] #shell:has(>header.folded) #home .homeTitle>:not(#new){visibility:hidden}
+:root[data-ui=glass] #shell #home{padding-top:0;padding-bottom:calc(18px + var(--low) + var(--lift,0px));isolation:isolate;overflow-x:hidden}
+:root[data-ui=glass] #homeDock{
+  position:sticky;display:block;top:0;z-index:3;height:164px;margin-bottom:calc(-1 * var(--lift,0px));pointer-events:none;
+  --ice-ink:light-dark(#064b96,#e0f3ff);--ice-color:#65baff;
+  --ice-shadow:0 4px 12px light-dark(#225e9e1c,#020f2938),0 1px 3px light-dark(#2667ab16,#020b1e38);
+  --ice-edge:inset 0 1.1px .7px light-dark(#ffffffef,#e9f9ffad),inset 0 -1.15px 1px light-dark(#2c78c432,#c2edff4d),
+    inset .8px 0 1px light-dark(#ffffff9c,#d3f1ff42),inset -.8px 0 1.2px light-dark(#6499d632,#bfdeff38)
+}
+:root[data-ui=glass][data-palette=green] #homeDock{--ice-color:#64e6c0;--ice-ink:light-dark(#005846,#dafef5)}
+:root[data-ui=glass][data-palette=white] #homeDock{--ice-color:#aec1d9;--ice-ink:#243c54}
+:root[data-ui=glass] #home #homeDock .homeTitle{height:107px;margin:0;padding:63px 112px 0 2px}
+:root[data-ui=glass] #homeDock .homeTitle>:not(#new){opacity:var(--intro,1);transform:translateY(calc(-1 * var(--rise,0px)))}
+:root[data-ui=glass] #homeDock #refreshList{pointer-events:auto}
+:root[data-ui=glass] #homeDock :is(#new,#searchBox){
+  box-sizing:border-box;position:absolute;top:0;display:flex;min-height:44px;height:44px;border-radius:24px;margin:0;
+  padding:0;gap:0;align-items:center;justify-content:flex-start;pointer-events:auto;border:0;
+  overflow:hidden;white-space:nowrap;transition:none;isolation:isolate;box-shadow:var(--ice-shadow),var(--ice-edge)
+}
+:root[data-ui=glass] #homeDock #new{
+  right:0;width:var(--add-width,102px);transform:translate3d(0,var(--add-y,63px),0);color:var(--ice-ink);font-size:14px;
+  background:radial-gradient(ellipse 80% 92% at 22% -24%,light-dark(#ffffffcc,#f0fbff65),transparent 86%),
+    radial-gradient(ellipse 86% 80% at 72% 123%,color-mix(in srgb,var(--ice-color) 50%,transparent),transparent 82%),
+    linear-gradient(144deg,light-dark(#ffffff36,#c2e7ff13),transparent 56%,light-dark(#268dff17,#1091ff18)),
+    color-mix(in srgb,var(--ice-color) 32%,transparent);
+  -webkit-backdrop-filter:blur(11px) saturate(174%);backdrop-filter:blur(11px) saturate(174%)
+}
+:root[data-ui=glass] #homeDock #searchBox{
+  left:0;width:var(--search-width,100%);transform:translate3d(0,var(--search-y,120px),0);color:var(--dim);
+  background:linear-gradient(151deg,light-dark(#ffffff59,#c7e7ff20),transparent 61%,light-dark(#abd7ff25,#88c7ff1a)),light-dark(#ffffff70,#23375082);
+  -webkit-backdrop-filter:blur(13px) saturate(158%);backdrop-filter:blur(13px) saturate(158%)
+}
+:root[data-ui=glass] #homeDock #searchBox:focus-within{box-shadow:0 0 0 1.5px var(--accent),var(--ice-shadow),var(--ice-edge)}
+:root[data-ui=glass] #homeDock #searchBox>svg{pointer-events:none;margin-inline:12px 9px;width:20px;height:20px;z-index:1}
+:root[data-ui=glass] #homeDock #find{position:absolute;inset:0;height:44px;padding:0 12px 0 43px;opacity:var(--input-alpha,1);z-index:1}
+:root[data-ui=glass] #homeDock #searchBox:has(#clearFind:not([hidden])) #find{padding-right:42px}
+:root[data-ui=glass] #homeDock #clearFind{margin-left:auto;z-index:2}
+:root[data-ui=glass] #homeDock #openFind{position:absolute;inset:0;width:100%;height:44px;z-index:2;border-radius:24px}
+:root[data-ui=glass] #homeDock #new svg{width:21px;height:21px;margin-inline:11.5px 4px;stroke-width:2.08;z-index:1;transform:translateX(var(--plus-x,5px)) scale(var(--plus-scale,1))}
+:root[data-ui=glass] #homeDock #new span{line-height:20px;transform:translateX(5px);opacity:var(--word,1);z-index:1}
+:root[data-ui=glass] #home.folded #searchBox{color:var(--ink)}
+
+/* Cover card edges and status dots first, then soften the labels above them. */
+:root[data-ui=glass] #home{--gutter:var(--pad)}
+@media(min-width:700px){:root[data-ui=glass] #home{--gutter:clamp(22px,6vw,80px)}}
+:root[data-ui=glass] #home #list{position:relative}
+:root[data-ui=glass] #home #list>:is(.thread,.groupTitle,.projectRow,.projectEmpty,.moreRows){
+  position:relative;isolation:auto;scroll-margin-block:67px 18px
+}
+:root[data-ui=glass] #home #list :is(.threadName,.groupName){position:relative;z-index:2}
+:root[data-ui=glass] #home #homeWash,
+:root[data-ui=glass] #home #homeShield{
+  display:block;background:var(--wall);background-size:100% var(--visible,100dvh);background-position:0 calc(-1 * var(--top));
+  -webkit-mask-image:var(--fade);mask-image:var(--fade)
+}
+:root[data-ui=glass] #home #homeWash{
+  position:sticky;top:0;z-index:1;pointer-events:none;height:76px;margin:0 calc(-1 * var(--gutter)) -76px;
+  --fade:linear-gradient(to bottom,#000 0 44px,#000f 51px,#000b 58px,#0004 66px,transparent 75px)
+}
+:root[data-ui=glass] #home #homeShield{
+  position:absolute;inset:0 calc(-1 * var(--gutter)) auto;height:70px;pointer-events:none;
+  --fade:radial-gradient(circle at calc(var(--gutter) + 22px) 30px,#000 0 21px,#000a 24px,transparent 32px),
+    radial-gradient(circle at calc(100% - var(--gutter) - 22px) 30px,#000 0 21px,#000a 24px,transparent 32px),
+    linear-gradient(to bottom,#000 0 3px,#000f 6px,#0009 14px,#0005 21px,#0004 36px,#0003 46px,#0001 55px,transparent 67px)
+}
+:root[data-ui=glass] #home.folded #homeShield::before{content:"";position:absolute;inset:0 0 auto;height:var(--guard,53px);pointer-events:auto}
+:root[data-ui=glass] #home.filtered #homeDock{height:52px;margin-bottom:0}
+:root[data-ui=glass] #home.searching #homeShield{--fade:linear-gradient(#000 0 48px,transparent 70px)}
+
+:root[data-ui=glass] #homeDock :is(#new,#searchBox)::before{
+  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
+  background:radial-gradient(ellipse 38% 13% at var(--glint,31%) 4%,light-dark(#ffffffb3,#effbff6e),transparent 100%),
+    radial-gradient(ellipse 54% 10% at 66% 98%,light-dark(#ffffffb3,#d2edff4a),transparent 100%)
+}
+:root[data-ui=glass] #homeDock .homeLens{
+  display:block;position:absolute;left:0;top:0;width:44px;height:44px;pointer-events:none;opacity:var(--search-lens,0);border-radius:50%;
+  background:radial-gradient(ellipse 93% 75% at 36% -20%,light-dark(#ffffffad,#ddf3ff4d),transparent 91%),
+    radial-gradient(ellipse 68% 61% at 78% 114%,light-dark(#e2f5ff9a,#93dfff4d),transparent 86%),
+    linear-gradient(141deg,light-dark(#ffffff42,#caedff10),transparent 61%,light-dark(#accff52b,#aacffa16))
+}
+:root[data-ui=glass] #homeDock #new .homeLens{
+  left:auto;right:0;opacity:var(--plus-lens,0);
+  background:radial-gradient(ellipse 45% 85% at 3% 26%,light-dark(#ffffff70,#edfaff36),transparent 88%),
+    radial-gradient(ellipse 74% 57% at 79% 116%,light-dark(#f2ffffab,#c5fcff4d),transparent 89%),
+    radial-gradient(ellipse 90% 110% at 67% 68%,transparent 49%,color-mix(in srgb,var(--ice-color) 39%,transparent) 82%,#f3ffff7a)
+}
+:root[data-ui=glass] #homeDock #new:enabled:active svg,
+:root[data-ui=glass] #homeDock #searchBox:has(#openFind:active)>svg{scale:.91}
+@media(prefers-reduced-transparency:reduce),(prefers-contrast:more){
+  :root[data-ui=glass] #homeDock :is(#new,#searchBox){-webkit-backdrop-filter:none;backdrop-filter:none}
+  :root[data-ui=glass] #homeDock #searchBox{background:var(--surface)}
+  :root[data-ui=glass] #homeDock #new{background:var(--light);color:var(--ink)}
+  :root[data-ui=glass] #homeDock .homeLens{display:none}
+  :root[data-ui=glass] #home.folded:not(.searching) #homeShield{--fade:linear-gradient(#000 0 3px,transparent 14px)}
+}
+@supports not ((-webkit-backdrop-filter:blur(1px)) or (backdrop-filter:blur(1px))){
+  :root[data-ui=glass] #homeDock #searchBox{background:var(--surface)}
+  :root[data-ui=glass] #homeDock #new{background:var(--light);color:var(--ink)}
+}
