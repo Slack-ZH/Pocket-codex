@@ -1268,7 +1268,16 @@ pre{background:var(--code);color:var(--ink);font-size:14px;tab-size:2}
 :root[data-ui=glass] #home #list :is(.threadName,.groupName){position:relative;z-index:2}
 :root[data-ui=glass] #home #homeWash,
 :root[data-ui=glass] #home #homeShield{
-  display:block;background:var(--wall);background-size:100% var(--visible,100dvh);background-position:0 calc(-1 * var(--top));
+  display:block;
+  /* The shell owns the single full-height artwork. These sticky masks only
+     soften the passing rows and must not paint another copy of the artwork.
+     A second full-height image is exposed as a horizontal band during the
+     iOS rubber-band stretch. */
+  background:linear-gradient(to bottom,
+    color-mix(in srgb,var(--paper) 92%,transparent) 0 10px,
+    color-mix(in srgb,var(--paper) 72%,transparent) 10px 42px,
+    color-mix(in srgb,var(--paper) 28%,transparent) 42px 58px,
+    transparent 76px);
   -webkit-mask-image:var(--fade);mask-image:var(--fade)
 }
 :root[data-ui=glass] #home #homeWash{
@@ -1328,7 +1337,7 @@ pre{background:var(--code);color:var(--ink);font-size:14px;tab-size:2}
 :root[data-ui=glass] #shell[data-view=home]{background:var(--paper) var(--home-art) center / 100% 100% no-repeat}
 :root[data-ui=glass] #shell[data-view=home]::before,
 :root[data-ui=glass] #shell[data-view=home]::after{display:none}
-:root[data-ui=glass] #shell[data-view=home] :is(#homeWash,#homeShield){background-image:var(--home-art)}
+:root[data-ui=glass] #shell[data-view=home] :is(#homeWash,#homeShield){background-image:none}
 /* End home backdrop. */
 
 /* Keep the iOS safe area on the same first tone as the glass artwork. */
